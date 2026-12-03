@@ -1,20 +1,22 @@
 import { useEffect, useState } from 'react';
-import { Loader2, RefreshCw, Sparkles, Wand2, X } from 'lucide-react';
+import { AlertCircle, ChevronDown, ChevronRight, Loader2, RefreshCw, Sparkles, Wand2, X } from 'lucide-react';
 import {
   compileArticleToInteractiveDoc,
+  CompilerApiError,
+  rankGeminiModels,
   type CompileConfig,
   type ProviderType,
+  type RankedGeminiModel,
 } from '../compiler/clientCompiler';
 import type { InteractiveExplainerDoc } from '../schema/dsl';
 import { SAMPLE_RAW_ARTICLES } from '../presets';
 
-const DEFAULT_GEMINI_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.5-flash',
-  'gemini-3.1-pro-preview',
+const DEFAULT_GEMINI_MODELS: RankedGeminiModel[] = rankGeminiModels([
   'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
   'gemini-2.5-pro',
-];
+]);
 
 const DEFAULT_OPENAI_MODELS = ['deepseek-chat', 'qwen-plus', 'gpt-4o-mini', 'gpt-4o'];
 
@@ -29,19 +31,27 @@ export function CompileModal({
     () => (sessionStorage.getItem('cp_provider') as ProviderType) || 'gemini',
   );
   const [apiKey, setApiKey] = useState(() => sessionStorage.getItem('cp_api_key') || '');
-  const [model, setModel] = useState(() => sessionStorage.getItem('cp_model') || 'gemini-3.5-flash');
+  const [model, setModel] = useState(() => {
+    const saved = sessionStorage.getItem('cp_model');
+    if (saved && saved !== 'gemini-3.5-flash' && saved !== 'gemini-3.8-flash') return saved;
+    return 'gemini-2.5-flash';
+  });
+  const [customMode, setCustomMode] = useState(false);
+  const [autoFallback, setAutoFallback] = useState(true);
   const [baseUrl, setBaseUrl] = useState(
     () => sessionStorage.getItem('cp_base_url') || 'https://api.deepseek.com/v1',
   );
   const [sourceText, setSourceText] = useState(SAMPLE_RAW_ARTICLES[0].content);
 
-  const [availableModels, setAvailableModels] = useState<string[]>(DEFAULT_GEMINI_MODELS);
+  const [geminiModels, setGeminiModels] = useState<RankedGeminiModel[]>(DEFAULT_GEMINI_MODELS);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsFetched, setModelsFetched] = useState(false);
 
   const [compiling, setCompiling] = useState(false);
   const [progressMsg, setProgressMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [rawErrorDetail, setRawErrorDetail] = useState('');
+  const [showRawError, setShowRawError] = useState(false);
 
   const fetchGeminiModels = async (keyToUse: string) => {
     const cleanKey = keyToUse.trim();
@@ -53,28 +63,21 @@ export function CompileModal({
       );
       if (!res.ok) return;
       const data = await res.json();
-      const list: string[] = (data.models || [])
-        .filter((m: { name?: string; supportedGenerationMethods?: string[] }) => {
-          const id = (m.name || '').replace(/^models\//, '');
-          const supportsGen = m.supportedGenerationMethods?.includes('generateContent');
-          const isTextGen =
-            id.startsWith('gemini-') &&
-            !id.includes('tts') &&
-            !id.includes('image') &&
-            !id.includes('embedding') &&
-            !id.includes('audio') &&
-            !id.includes('vision');
-          return supportsGen && isTextGen;
-        })
-        .map((m: { name: string }) => m.name.replace(/^models\//, ''))
-        .sort((a: string, b: string) => b.localeCompare(a, undefined, { numeric: true }));
+      const rawIds: string[] = (data.models || [])
+        .filter((m: { name?: string; supportedGenerationMethods?: string[] }) =>
+          m.supportedGenerationMethods?.includes('generateContent'),
+        )
+        .map((m: { name: string }) => m.name);
 
-      if (list.length > 0) {
-        setAvailableModels(list);
+      const ranked = rankGeminiModels(rawIds);
+
+      if (ranked.length > 0) {
+        setGeminiModels(ranked);
         setModelsFetched(true);
-        if (!list.includes(model)) {
-          const preferred = list.find((m) => m.includes('flash') && !m.includes('lite')) || list[0];
-          setModel(preferred);
+        const ids = ranked.map((m) => m.id);
+        if (!ids.includes(model)) {
+          setModel(ranked[0].id);
+          setCustomMode(false);
         }
       }
     } catch {
@@ -96,51 +99,90 @@ export function CompileModal({
 
   const switchProvider = (next: ProviderType) => {
     setProvider(next);
+    setCustomMode(false);
+    setErrorMsg('');
+    setRawErrorDetail('');
     if (next === 'gemini') {
-      setAvailableModels(DEFAULT_GEMINI_MODELS);
-      setModel(DEFAULT_GEMINI_MODELS[1]);
+      setGeminiModels(DEFAULT_GEMINI_MODELS);
+      setModel(DEFAULT_GEMINI_MODELS[0].id);
     } else {
-      setAvailableModels(DEFAULT_OPENAI_MODELS);
-      setModel('deepseek-chat');
+      setModel(DEFAULT_OPENAI_MODELS[0]);
     }
   };
 
-  const handleCompile = async () => {
+  const handleCompile = async (overrideModel?: string) => {
+    const targetModel = (overrideModel ?? model).trim();
     if (!apiKey.trim()) {
       setErrorMsg('请先填入 API Key（仅保存在当前浏览器会话内存中，绝不上传第三方服务器）。');
+      setRawErrorDetail('');
       return;
     }
     if (sourceText.trim().length < 60) {
       setErrorMsg('请输入至少 60 字的技术说明、论文片段或产品方案文档。');
+      setRawErrorDetail('');
       return;
     }
 
+    if (overrideModel) {
+      setModel(overrideModel);
+      setCustomMode(false);
+    }
+
     setErrorMsg('');
+    setRawErrorDetail('');
+    setShowRawError(false);
     setCompiling(true);
     sessionStorage.setItem('cp_provider', provider);
     sessionStorage.setItem('cp_api_key', apiKey.trim());
-    sessionStorage.setItem('cp_model', model.trim());
+    sessionStorage.setItem('cp_model', targetModel);
     sessionStorage.setItem('cp_base_url', baseUrl.trim());
+
+    const fallbackModels =
+      provider === 'gemini' && autoFallback
+        ? geminiModels
+            .filter((m) => m.tier === 'recommended' && m.id !== targetModel)
+            .slice(0, 3)
+            .map((m) => m.id)
+        : [];
 
     const cfg: CompileConfig = {
       provider,
       apiKey: apiKey.trim(),
-      model: model.trim(),
+      model: targetModel,
       baseUrl: baseUrl.trim(),
+      fallbackModels,
     };
 
     try {
       const compiledDoc = await compileArticleToInteractiveDoc(sourceText, cfg, (msg) => {
         setProgressMsg(msg);
       });
+      // Persist whichever model actually succeeded (in case fallback kicked in)
+      const usedModel = compiledDoc.compilerTrace?.model?.split(' (')[0];
+      if (usedModel) {
+        sessionStorage.setItem('cp_model', usedModel);
+      }
       onCompiled(compiledDoc);
       onClose();
     } catch (err) {
-      setErrorMsg((err as Error).message || '编译失败，请检查 API Key 或切换其他可用模型。');
+      if (err instanceof CompilerApiError && err.parsed) {
+        setErrorMsg(err.parsed.summary);
+        setRawErrorDetail(err.parsed.rawDetail);
+      } else {
+        setErrorMsg((err as Error).message || '编译失败，请检查 API Key 或切换其他可用模型。');
+        setRawErrorDetail('');
+      }
     } finally {
       setCompiling(false);
     }
   };
+
+  const recommendedGemini = geminiModels.filter((m) => m.tier === 'recommended');
+  const standardGemini = geminiModels.filter((m) => m.tier === 'standard');
+  const experimentalGemini = geminiModels.filter((m) => m.tier === 'experimental');
+  const allKnownIds =
+    provider === 'gemini' ? geminiModels.map((m) => m.id) : DEFAULT_OPENAI_MODELS;
+  const selectValue = customMode || !allKnownIds.includes(model) ? '__custom__' : model;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -206,7 +248,7 @@ export function CompileModal({
                   type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={provider === 'gemini' ? 'AIzaSy... (粘贴后自动检测可用模型)' : 'sk-...'}
+                  placeholder={provider === 'gemini' ? 'AIzaSy... (粘贴后自动同步可用模型)' : 'sk-...'}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
                 />
               </div>
@@ -214,7 +256,7 @@ export function CompileModal({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[11px] font-semibold text-slate-600">
-                    选择模型 {modelsFetched && <span className="text-emerald-600">(已同步账号最新列表)</span>}
+                    选择模型 {modelsFetched && <span className="text-emerald-600">(已按免费层友好度排序)</span>}
                   </label>
                   {provider === 'gemini' && (
                     <button
@@ -228,30 +270,85 @@ export function CompileModal({
                     </button>
                   )}
                 </div>
-                <div className="flex gap-1.5">
+
+                <div className="space-y-1.5">
                   <select
-                    value={availableModels.includes(model) ? model : '__custom__'}
+                    value={selectValue}
                     onChange={(e) => {
-                      if (e.target.value !== '__custom__') setModel(e.target.value);
+                      if (e.target.value === '__custom__') {
+                        setCustomMode(true);
+                      } else {
+                        setCustomMode(false);
+                        setModel(e.target.value);
+                      }
                     }}
-                    className="w-1/2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-mono focus:border-blue-600 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono focus:border-blue-600 focus:outline-none"
                   >
-                    {availableModels.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                    <option value="__custom__">自定义输入...</option>
+                    {provider === 'gemini' ? (
+                      <>
+                        {recommendedGemini.length > 0 && (
+                          <optgroup label="推荐 · 稳定 Flash 系列（免费层优先）">
+                            {recommendedGemini.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.id}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {standardGemini.length > 0 && (
+                          <optgroup label="标准 Pro 系列（部分需绑定 Billing）">
+                            {standardGemini.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.id}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {experimentalGemini.length > 0 && (
+                          <optgroup label="预览 / 实验模型（免费层常为 0 额度）">
+                            {experimentalGemini.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.id}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </>
+                    ) : (
+                      DEFAULT_OPENAI_MODELS.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))
+                    )}
+                    <option value="__custom__">自定义输入模型 ID...</option>
                   </select>
-                  <input
-                    type="text"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    placeholder="或手填任意模型 ID"
-                    className="w-1/2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono focus:border-blue-600 focus:outline-none"
-                  />
+
+                  {selectValue === '__custom__' && (
+                    <input
+                      type="text"
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                      placeholder="输入完整模型 ID，如 gemini-2.5-flash"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono focus:border-blue-600 focus:outline-none"
+                    />
+                  )}
                 </div>
               </div>
+
+              {provider === 'gemini' && (
+                <div className="sm:col-span-2 flex items-center justify-between gap-2 pt-0.5">
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoFallback}
+                      onChange={(e) => setAutoFallback(e.target.checked)}
+                      className="rounded border-slate-300 accent-blue-600"
+                    />
+                    所选模型遇 HTTP 429 无额度 / 限频时，自动降级切换至账号可用的 Flash 稳定模型
+                  </label>
+                </div>
+              )}
 
               {provider === 'openai_compat' && (
                 <div className="sm:col-span-2">
@@ -298,8 +395,40 @@ export function CompileModal({
           </div>
 
           {errorMsg && (
-            <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs text-rose-800">
-              {errorMsg}
+            <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs text-rose-900 space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="space-y-1.5 flex-1">
+                  <p className="font-medium leading-relaxed">{errorMsg}</p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {provider === 'gemini' && recommendedGemini[0] && model !== recommendedGemini[0].id && (
+                      <button
+                        type="button"
+                        onClick={() => handleCompile(recommendedGemini[0].id)}
+                        disabled={compiling}
+                        className="rounded-lg bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                      >
+                        改用 {recommendedGemini[0].id} 立即重试
+                      </button>
+                    )}
+                    {rawErrorDetail && (
+                      <button
+                        type="button"
+                        onClick={() => setShowRawError((v) => !v)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 hover:text-rose-900 cursor-pointer"
+                      >
+                        {showRawError ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                        {showRawError ? '收起完整接口返回' : '查看完整原始报错'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+              {showRawError && rawErrorDetail && (
+                <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-rose-950/95 text-rose-100 p-2.5 text-[11px] font-mono whitespace-pre-wrap break-all">
+                  {rawErrorDetail}
+                </pre>
+              )}
             </div>
           )}
 
@@ -327,7 +456,7 @@ export function CompileModal({
             </button>
             <button
               type="button"
-              onClick={handleCompile}
+              onClick={() => handleCompile()}
               disabled={compiling}
               className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-5 py-2 text-xs font-bold text-white shadow-xs transition cursor-pointer"
             >

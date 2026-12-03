@@ -11,9 +11,216 @@ export type CompileConfig = {
   apiKey: string;
   model: string;
   baseUrl?: string; // Used when provider === 'openai_compat'
+  fallbackModels?: string[]; // Ordered fallback models (e.g. free-tier flash models) on 429 limit=0 / 404
 };
 
 export type CompileProgressCallback = (stepLabel: string, stageIndex: number) => void;
+
+export type GeminiModelTier = 'recommended' | 'standard' | 'experimental';
+
+export type RankedGeminiModel = {
+  id: string;
+  tier: GeminiModelTier;
+};
+
+const PREFERRED_GEMINI_ORDER = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-flash-latest',
+  'gemini-flash-lite-latest',
+  'gemini-2.5-pro',
+  'gemini-pro-latest',
+];
+
+const EXCLUDED_MODEL_KEYWORDS = [
+  'tts',
+  'image',
+  'embedding',
+  'audio',
+  'vision',
+  'robotics',
+  'computer-use',
+  'deep-research',
+  'live',
+  'aqa',
+  'veo',
+  'imagen',
+];
+
+export function classifyGeminiModel(id: string): GeminiModelTier {
+  const lower = id.toLowerCase();
+  if (
+    lower.includes('preview') ||
+    lower.includes('exp') ||
+    lower.includes('neon') ||
+    lower.includes('thinking') ||
+    lower.includes('customtools')
+  ) {
+    return 'experimental';
+  }
+  if (lower.includes('flash')) {
+    return 'recommended';
+  }
+  return 'standard';
+}
+
+export function rankGeminiModels(rawIds: string[]): RankedGeminiModel[] {
+  const unique = Array.from(
+    new Set(
+      rawIds
+        .map((m) => m.replace(/^models\//, '').trim())
+        .filter((id) => {
+          const lower = id.toLowerCase();
+          return (
+            lower.startsWith('gemini-') &&
+            !EXCLUDED_MODEL_KEYWORDS.some((kw) => lower.includes(kw))
+          );
+        }),
+    ),
+  );
+
+  const tierScore: Record<GeminiModelTier, number> = {
+    recommended: 0,
+    standard: 1,
+    experimental: 2,
+  };
+
+  return unique
+    .map((id) => ({ id, tier: classifyGeminiModel(id) }))
+    .sort((a, b) => {
+      const idxA = PREFERRED_GEMINI_ORDER.indexOf(a.id);
+      const idxB = PREFERRED_GEMINI_ORDER.indexOf(b.id);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      if (tierScore[a.tier] !== tierScore[b.tier]) {
+        return tierScore[a.tier] - tierScore[b.tier];
+      }
+      return b.id.localeCompare(a.id, undefined, { numeric: true });
+    });
+}
+
+export type ParsedApiError = {
+  status: number;
+  kind: 'quota_zero' | 'rate_limit' | 'model_not_found' | 'auth' | 'other';
+  retryAfterSec?: number;
+  summary: string;
+  rawDetail: string;
+};
+
+export function parseGeminiHttpError(status: number, model: string, rawText: string): ParsedApiError {
+  let message = rawText;
+  let retryAfterSec: number | undefined;
+
+  try {
+    const parsed = JSON.parse(rawText);
+    if (parsed?.error?.message) {
+      message = String(parsed.error.message);
+    }
+    const details = Array.isArray(parsed?.error?.details) ? parsed.error.details : [];
+    for (const d of details) {
+      if (typeof d?.retryDelay === 'string') {
+        const match = d.retryDelay.match(/([\d.]+)s/i);
+        if (match) retryAfterSec = Math.ceil(Number(match[1]));
+      }
+    }
+  } catch {
+    // Keep raw text if not valid JSON
+  }
+
+  if (retryAfterSec === undefined) {
+    const retryMatch = message.match(/retry in\s+([\d.]+)\s*s/i);
+    if (retryMatch) retryAfterSec = Math.ceil(Number(retryMatch[1]));
+  }
+
+  const lower = `${message} ${rawText}`.toLowerCase();
+
+  if (status === 401 || status === 403 || lower.includes('api key not valid')) {
+    return {
+      status,
+      kind: 'auth',
+      summary: 'API Key 无效或没有访问权限，请检查在 Google AI Studio 复制的密钥是否完整。',
+      rawDetail: rawText,
+    };
+  }
+
+  if (status === 404 || lower.includes('is not found') || lower.includes('not supported for generatecontent')) {
+    return {
+      status,
+      kind: 'model_not_found',
+      summary: `模型「${model}」当前不支持文本编译接口或已下线，请切换至 gemini-2.5-flash 等稳定模型。`,
+      rawDetail: rawText,
+    };
+  }
+
+  if (status === 429) {
+    const isZeroQuota =
+      lower.includes('limit: 0') ||
+      lower.includes('limit": 0') ||
+      (lower.includes('exceeded your current quota') && retryAfterSec === undefined);
+
+    if (isZeroQuota) {
+      return {
+        status,
+        kind: 'quota_zero',
+        summary: `模型「${model}」在当前 API Key 套餐下可用额度为 0（常见于免费层调用 Pro / 实验预览版模型，或当日免费额度已用完）。请切换至 gemini-2.5-flash / gemini-2.5-flash-lite，或在 Google AI Studio 检查 Billing 状态。`,
+        rawDetail: rawText,
+      };
+    }
+
+    return {
+      status,
+      kind: 'rate_limit',
+      retryAfterSec: retryAfterSec ?? 15,
+      summary: `模型「${model}」触发了请求频率限制（HTTP 429），建议等待 ${retryAfterSec ?? 15} 秒后重试或切换 Flash 轻量模型。`,
+      rawDetail: rawText,
+    };
+  }
+
+  return {
+    status,
+    kind: 'other',
+    summary: `Gemini API 返回错误 (HTTP ${status})：${message.slice(0, 180)}`,
+    rawDetail: rawText,
+  };
+}
+
+export class CompilerApiError extends Error {
+  readonly parsed?: ParsedApiError;
+
+  constructor(message: string, parsed?: ParsedApiError) {
+    super(message);
+    this.name = 'CompilerApiError';
+    this.parsed = parsed;
+  }
+}
+
+export function extractGeminiResponseText(data: unknown): string {
+  const candidate = (data as {
+    candidates?: Array<{
+      finishReason?: string;
+      content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+    }>;
+  })?.candidates?.[0];
+
+  const parts = candidate?.content?.parts || [];
+  // Filter out Gemini 2.5/3.x thinking parts so only the actual JSON payload is returned
+  const nonThoughtParts = parts.filter((p) => !p.thought && typeof p.text === 'string');
+  const text = (nonThoughtParts.length > 0 ? nonThoughtParts : parts)
+    .map((p) => p.text || '')
+    .join('')
+    .trim();
+
+  if (!text) {
+    const reason = candidate?.finishReason ? ` (finishReason: ${candidate.finishReason})` : '';
+    throw new Error(`Gemini API returned empty content${reason}.`);
+  }
+  return text;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const DSL_SCHEMA_PROMPT = `You are the ConceptPlay Interactive Document Compiler.
 Transform the user's raw technical/product/research text into a rich, accurate, interactive explainer JSON document strictly matching this TypeScript specification:
@@ -116,30 +323,127 @@ function extractJsonObject(raw: string): unknown {
   return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
 }
 
-async function callLLMJson(config: CompileConfig, systemPrompt: string, userPrompt: string): Promise<string> {
+async function invokeSingleGeminiCall(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string,
+): Promise<string> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      generationConfig: {
+        temperature: 0.3,
+        maxOutputTokens: 8192,
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    const parsed = parseGeminiHttpError(res.status, model, errText);
+    throw new CompilerApiError(parsed.summary, parsed);
+  }
+  const data = await res.json();
+  const finishReason = data?.candidates?.[0]?.finishReason;
+  const text = extractGeminiResponseText(data);
+  if (finishReason === 'MAX_TOKENS') {
+    throw new Error(`模型「${model}」输出触发长度上限截断（MAX_TOKENS），将尝试自动修复或精简输出。`);
+  }
+  return text;
+}
+
+type ActiveModelRef = {
+  current: string;
+  switchedFrom?: string;
+  switchReason?: string;
+};
+
+async function callLLMJson(
+  config: CompileConfig,
+  systemPrompt: string,
+  userPrompt: string,
+  activeModelRef: ActiveModelRef,
+  onProgress?: CompileProgressCallback,
+  stageIndex = 0,
+): Promise<string> {
   if (config.provider === 'gemini') {
-    const model = config.model.trim() || 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey.trim())}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.3,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Gemini API HTTP ${res.status}: ${errText.slice(0, 240)}`);
+    const apiKey = config.apiKey.trim();
+    const primary = activeModelRef.current || config.model.trim() || 'gemini-2.5-flash';
+    const candidates = Array.from(
+      new Set([primary, ...(config.fallbackModels || []).map((m) => m.trim()).filter(Boolean)]),
+    );
+
+    const triedModels: string[] = [];
+    let firstError: CompilerApiError | null = null;
+
+    for (let idx = 0; idx < candidates.length; idx++) {
+      const candidateModel = candidates[idx];
+      triedModels.push(candidateModel);
+
+      // Up to 2 attempts per model if hit by transient RPM rate-limit with short retryDelay
+      for (let rateAttempt = 0; rateAttempt < 2; rateAttempt++) {
+        try {
+          const text = await invokeSingleGeminiCall(apiKey, candidateModel, systemPrompt, userPrompt);
+          if (candidateModel !== activeModelRef.current) {
+            activeModelRef.switchedFrom = activeModelRef.current;
+            activeModelRef.current = candidateModel;
+          }
+          return text;
+        } catch (err) {
+          if (!(err instanceof CompilerApiError) || !err.parsed) {
+            throw err;
+          }
+          if (!firstError) firstError = err;
+
+          const { kind, retryAfterSec } = err.parsed;
+
+          // Auth errors won't be fixed by switching models
+          if (kind === 'auth') {
+            throw err;
+          }
+
+          // Transient rate limit with reasonable retry window -> wait and retry once before falling back
+          if (kind === 'rate_limit' && rateAttempt === 0 && (retryAfterSec ?? 15) <= 25) {
+            const waitSec = Math.max(3, retryAfterSec ?? 10);
+            onProgress?.(
+              `模型 ${candidateModel} 触发频率限制（HTTP 429），等待 ${waitSec} 秒后自动重试...`,
+              stageIndex,
+            );
+            await sleep(waitSec * 1000);
+            continue;
+          }
+
+          // Zero quota / model not found / persistent 429 -> try next fallback model if available
+          const nextModel = candidates[idx + 1];
+          if ((kind === 'quota_zero' || kind === 'model_not_found' || kind === 'rate_limit') && nextModel) {
+            activeModelRef.switchReason = `原模型 ${candidateModel} 返回 HTTP ${err.parsed.status} (${kind})`;
+            onProgress?.(
+              `模型 ${candidateModel} 当前不可用（HTTP ${err.parsed.status}），自动切换至 ${nextModel} 继续编译...`,
+              stageIndex,
+            );
+            break;
+          }
+
+          // Exhausted all candidates
+          if (triedModels.length > 1 && firstError?.parsed) {
+            const summary = `已依次尝试 ${triedModels.join(' → ')}，均返回额度/限频错误。常见原因：① Google AI Studio 免费层当日额度已耗尽或所在区域限制免费额度（limit: 0）；② 需要在 AI Studio 检查该 API Key 所属项目的 Billing / Quota 状态。`;
+            throw new CompilerApiError(summary, {
+              ...firstError.parsed,
+              summary,
+            });
+          }
+
+          throw err;
+        }
+      }
     }
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error('Gemini API returned empty content.');
-    return text;
+
+    throw firstError || new Error('Gemini API call failed.');
   }
 
   // OpenAI-compatible (DeepSeek / Qwen / OpenAI)
@@ -152,7 +456,7 @@ async function callLLMJson(config: CompileConfig, systemPrompt: string, userProm
       Authorization: `Bearer ${config.apiKey.trim()}`,
     },
     body: JSON.stringify({
-      model: config.model.trim() || 'deepseek-chat',
+      model: activeModelRef.current || config.model.trim() || 'deepseek-chat',
       temperature: 0.3,
       response_format: { type: 'json_object' },
       messages: [
@@ -163,7 +467,12 @@ async function callLLMJson(config: CompileConfig, systemPrompt: string, userProm
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`LLM API HTTP ${res.status}: ${errText.slice(0, 240)}`);
+    throw new CompilerApiError(`LLM API HTTP ${res.status}：${errText.slice(0, 260)}`, {
+      status: res.status,
+      kind: res.status === 429 ? 'rate_limit' : res.status === 401 ? 'auth' : 'other',
+      summary: `LLM API 返回 HTTP ${res.status}`,
+      rawDetail: errText,
+    });
   }
   const data = await res.json();
   const text = data?.choices?.[0]?.message?.content;
@@ -178,9 +487,12 @@ export async function compileArticleToInteractiveDoc(
 ): Promise<InteractiveExplainerDoc> {
   const tStart = performance.now();
   const stages: CompilerTraceStage[] = [];
+  const activeModelRef: ActiveModelRef = {
+    current: config.model.trim() || (config.provider === 'gemini' ? 'gemini-2.5-flash' : 'deepseek-chat'),
+  };
 
   // Stage 1: Concept & Pedagogical Structure Planning
-  onProgress?.('Stage 1/3 · 拆解核心概念与可交互数学/流程结构...', 0);
+  onProgress?.(`Stage 1/3 · [${activeModelRef.current}] 拆解核心概念与可交互数学/流程结构...`, 0);
   const tPlan0 = performance.now();
   const planRaw = await callLLMJson(
     config,
@@ -193,28 +505,36 @@ export async function compileArticleToInteractiveDoc(
 
 SOURCE ARTICLE:
 ${sourceText.slice(0, 12000)}`,
+    activeModelRef,
+    onProgress,
+    0,
   );
   const tPlanMs = Math.round(performance.now() - tPlan0);
   stages.push({
     stage: 'planner',
     status: 'passed',
     durationMs: tPlanMs,
-    detail: '完成源文本核心命题抽取、参数权衡建模规划与步进链路拆解。',
+    detail: activeModelRef.switchedFrom
+      ? `完成源文本命题抽取与建模规划（${activeModelRef.switchReason}，已自动容错切换至 ${activeModelRef.current}）。`
+      : `完成源文本核心命题抽取、参数权衡建模规划与步进链路拆解（模型：${activeModelRef.current}）。`,
   });
 
   // Stage 2: Compile to Structured Interactive DSL
-  onProgress?.('Stage 2/3 · 编译生成 5 类受控交互积木 DSL...', 1);
+  onProgress?.(`Stage 2/3 · [${activeModelRef.current}] 编译生成 5 类受控交互积木 DSL...`, 1);
   const tComp0 = performance.now();
   let currentRaw = await callLLMJson(
     config,
     DSL_SCHEMA_PROMPT,
     `PEDAGOGICAL PLAN:\n${planRaw}\n\nORIGINAL SOURCE TEXT:\n${sourceText.slice(0, 12000)}\n\nCompile the complete InteractiveExplainerDoc JSON now.`,
+    activeModelRef,
+    onProgress,
+    1,
   );
   stages.push({
     stage: 'compiler',
     status: 'passed',
     durationMs: Math.round(performance.now() - tComp0),
-    detail: '生成初始 InteractiveExplainerDoc 结构化蓝图。',
+    detail: `生成初始 InteractiveExplainerDoc 结构化蓝图（模型：${activeModelRef.current}）。`,
   });
 
   // Stage 3 & 4: Deterministic Validation + Up to 2 Self-Healing Auto-Fix Rounds
@@ -226,7 +546,7 @@ ${sourceText.slice(0, 12000)}`,
     onProgress?.(
       attempt === 0
         ? 'Stage 3/3 · 运行确定性 Schema、公式求值与引用闭包校验...'
-        : `Auto-Fix 第 ${attempt} 轮 · 自动修复校验异常并重新验证...`,
+        : `Auto-Fix 第 ${attempt} 轮 · [${activeModelRef.current}] 自动修复校验异常并重新验证...`,
       2,
     );
 
@@ -251,7 +571,7 @@ ${sourceText.slice(0, 12000)}`,
       const finalDoc = parsedDoc as InteractiveExplainerDoc;
       finalDoc.id = finalDoc.id || `compiled-${Date.now()}`;
       finalDoc.compilerTrace = {
-        model: `${config.model} (${config.provider})`,
+        model: `${activeModelRef.current} (${config.provider})`,
         totalDurationMs: Math.round(performance.now() - tStart),
         autoFixRounds,
         validationPassed: true,
@@ -285,6 +605,9 @@ PREVIOUS BROKEN JSON:
 ${currentRaw}
 
 Fix ALL errors above and return the corrected complete JSON object ONLY.`,
+      activeModelRef,
+      onProgress,
+      2,
     );
     stages.push({
       stage: 'autofix',
