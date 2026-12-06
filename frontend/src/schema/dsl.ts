@@ -330,7 +330,12 @@ const ALLOWED_FUNCS: Record<string, (...args: number[]) => number> = {
   abs: (x) => Math.abs(x),
   sqrt: (x) => Math.sqrt(Math.max(0, x)),
   log: (x) => Math.log(Math.max(1e-9, x)),
+  ln: (x) => Math.log(Math.max(1e-9, x)),
   exp: (x) => Math.exp(Math.min(20, x)),
+  sin: (x) => Math.sin(x),
+  cos: (x) => Math.cos(x),
+  floor: (x) => Math.floor(x),
+  ceil: (x) => Math.ceil(x),
   pow: (a, b) => Math.pow(a, b),
   clamp: (x, lo, hi) => Math.min(hi, Math.max(lo, x)),
   round: (x, digits = 0) => {
@@ -379,13 +384,13 @@ function tokenizeFormula(expr: string): Token[] {
       i++;
       continue;
     }
-    if ('+-*/%^><='.includes(ch)) {
-      if ((ch === '>' || ch === '<' || ch === '=') && expr[i + 1] === '=') {
+    if ('+-*/%^><=!'.includes(ch)) {
+      if ((ch === '>' || ch === '<' || ch === '=' || ch === '!') && expr[i + 1] === '=') {
         tokens.push({ type: 'op', value: ch + '=' });
         i += 2;
       } else {
         tokens.push({ type: 'op', value: ch });
-        i++;
+        i += 1;
       }
       continue;
     }
@@ -403,7 +408,7 @@ export function evaluateSafeFormula(expr: string, vars: Record<string, number>):
 
   function parseComparison(): number {
     let left = parseAddSub();
-    while (peek()?.type === 'op' && ['>', '<', '>=', '<=', '=='].includes((peek() as { value: string }).value)) {
+    while (peek()?.type === 'op' && ['>', '<', '>=', '<=', '==', '!='].includes((peek() as { value: string }).value)) {
       const op = (consume() as { value: string }).value;
       const right = parseAddSub();
       if (op === '>') left = left > right ? 1 : 0;
@@ -411,6 +416,7 @@ export function evaluateSafeFormula(expr: string, vars: Record<string, number>):
       else if (op === '>=') left = left >= right ? 1 : 0;
       else if (op === '<=') left = left <= right ? 1 : 0;
       else if (op === '==') left = Math.abs(left - right) < 1e-9 ? 1 : 0;
+      else if (op === '!=') left = Math.abs(left - right) >= 1e-9 ? 1 : 0;
     }
     return left;
   }

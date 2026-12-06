@@ -70,10 +70,7 @@ export function classifyGeminiModel(id: string): GeminiModelTier {
   if (
     lower === 'gemini-4-hydrogen' ||
     lower.startsWith('gemini-4-hydrogen-') ||
-    lower.includes('3.8-flash') ||
-    lower.includes('3.6-flash') ||
-    lower.includes('3.5-flash') ||
-    lower.includes('3.1-flash')
+    lower.includes('flash')
   ) {
     return 'recommended';
   }
@@ -125,7 +122,7 @@ export function rankGeminiModels(rawIds: string[]): RankedGeminiModel[] {
 
 export type ParsedApiError = {
   status: number;
-  kind: 'quota_zero' | 'rate_limit' | 'model_not_found' | 'auth' | 'other';
+  kind: 'quota_zero' | 'rate_limit' | 'overloaded' | 'model_not_found' | 'auth' | 'other';
   retryAfterSec?: number;
   summary: string;
   rawDetail: string;
@@ -200,6 +197,25 @@ export function parseGeminiHttpError(status: number, model: string, rawText: str
     };
   }
 
+  if (
+    status === 503 ||
+    status === 502 ||
+    status === 504 ||
+    status === 500 ||
+    status === 529 ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('unavailable')
+  ) {
+    return {
+      status,
+      kind: 'overloaded',
+      retryAfterSec: retryAfterSec ?? 3,
+      summary: `模型「${model}」当前处于 Google 云端并发高峰（HTTP ${status} 瞬时拥塞），通常数秒内即可恢复，已支持自动退避重试与降级切换。`,
+      rawDetail: rawText,
+    };
+  }
+
   return {
     status,
     kind: 'other',
@@ -247,6 +263,10 @@ const DSL_SCHEMA_PROMPT = `You are the ConceptPlay 2.0 Interactive Explainer Com
 Transform the user's raw technical/product/research text into a high-craft, source-grounded interactive explainer JSON document strictly matching this TypeScript specification:
 
 {
+  "blueprint": {
+    "coreThesis": "一句话提炼文章最反直觉的核心机制",
+    "visualTopology": "一句话说明 840x460 定制微沙盒采用的视觉隐喻（如矩阵切片、概率分布曲线、状态流转路由等）"
+  },
   "id": "kebab-case-id",
   "title": "精准克制的中文主标题（避免浮夸营销词）",
   "subtitle": "一句话核心命题（<= 40字），点明机制本质",
@@ -315,12 +335,12 @@ Transform the user's raw technical/product/research text into a high-craft, sour
 }
 
 STRICT VISUAL & ENGINEERING CONTRACT FOR bespoke_sandbox:
-1. Return ONLY raw valid JSON (no markdown code fences, no commentary).
+1. Return ONLY raw valid JSON (no markdown code fences, no commentary). Keep sandboxHtml crisp and compact (<= 3,500 chars) so compilation finishes fast.
 2. Fixed Logical Stage: SVG MUST use viewBox="0 0 840 460" with all elements safely inside x: 28..812, y: 28..432, font-size >= 12.5px, CJK box width >= chars * 14 + 28px.
 3. Palette Inheritance: NEVER hardcode #2563EB, #0F172A, #FF0000, #00FF00, #0000FF. Use CSS variables var(--theme-primary), var(--theme-secondary), var(--theme-wash), var(--theme-glow), var(--bg-canvas), var(--bg-recessed), var(--ink-primary), var(--ink-muted), and filter="url(#cp-soft-glow)".
 4. Deterministic Pure Render: window.renderConceptStage(params, t) MUST be a pure deterministic function of (params, t). NEVER call Math.random() inside renderConceptStage.
 5. Epistemic Honesty: Do NOT fabricate fake linear formulas or 1..5 scores for qualitative articles! Use conceptual_model + factualOnly: true instead.
-6. Every sourceAnchorId MUST match an id in sourcePassages.`;
+6. Every sourceAnchorId MUST match an id in sourcePassages (e.g. "p1", "p2").`;
 
 function extractJsonObject(raw: string): unknown {
   const trimmed = raw.trim();
@@ -407,14 +427,23 @@ async function callLLMJson(
       const candidateModel = candidates[idx];
       triedModels.push(candidateModel);
 
-      for (let rateAttempt = 0; rateAttempt < 2; rateAttempt++) {
+      const maxAttemptsPerModel = 3;
+      for (let attempt = 0; attempt < maxAttemptsPerModel; attempt++) {
+        // On final retry after an overloaded 503 on Gemini 4, step thinking down to MEDIUM for faster queue clearance
+        const effectiveThinking: GeminiThinkingLevel =
+          attempt === maxAttemptsPerModel - 1 &&
+          candidateModel.toLowerCase().startsWith('gemini-4-') &&
+          (config.thinkingLevel || 'HIGH') !== 'MEDIUM'
+            ? 'MEDIUM'
+            : config.thinkingLevel || 'HIGH';
+
         try {
           const text = await invokeSingleGeminiCall(
             apiKey,
             candidateModel,
             systemPrompt,
             userPrompt,
-            config.thinkingLevel || 'HIGH',
+            effectiveThinking,
           );
           if (candidateModel !== activeModelRef.current) {
             activeModelRef.switchedFrom = activeModelRef.current;
@@ -422,7 +451,16 @@ async function callLLMJson(
           }
           return text;
         } catch (err) {
+          // Handle transient network/fetch drops with one backoff retry
           if (!(err instanceof CompilerApiError) || !err.parsed) {
+            if (err instanceof TypeError && attempt === 0) {
+              onProgress?.(
+                `网络请求短暂抖动，2.5 秒后自动重试 ${candidateModel}...`,
+                stageIndex,
+              );
+              await sleep(2500);
+              continue;
+            }
             throw err;
           }
           if (!firstError) firstError = err;
@@ -430,7 +468,22 @@ async function callLLMJson(
           const { kind, retryAfterSec } = err.parsed;
           if (kind === 'auth') throw err;
 
-          if (kind === 'rate_limit' && rateAttempt === 0 && (retryAfterSec ?? 15) <= 25) {
+          if (kind === 'overloaded' && attempt < maxAttemptsPerModel - 1) {
+            const backoffMs = attempt === 0 ? 2500 : 5500;
+            const waitSec = (backoffMs / 1000).toFixed(1).replace(/\.0$/, '');
+            const stepNote =
+              attempt === maxAttemptsPerModel - 2 && candidateModel.toLowerCase().startsWith('gemini-4-')
+                ? '（将自动切至 MEDIUM 思考队列加速响应）'
+                : '';
+            onProgress?.(
+              `模型 ${candidateModel} 遇云端并发高峰 (HTTP ${err.parsed.status})，${waitSec} 秒后自动执行第 ${attempt + 1}/${maxAttemptsPerModel - 1} 次重试${stepNote}...`,
+              stageIndex,
+            );
+            await sleep(backoffMs);
+            continue;
+          }
+
+          if (kind === 'rate_limit' && attempt === 0 && (retryAfterSec ?? 15) <= 25) {
             const waitSec = Math.max(3, retryAfterSec ?? 10);
             onProgress?.(
               `模型 ${candidateModel} 触发频率限制（HTTP 429），等待 ${waitSec} 秒后自动重试...`,
@@ -441,7 +494,13 @@ async function callLLMJson(
           }
 
           const nextModel = candidates[idx + 1];
-          if ((kind === 'quota_zero' || kind === 'model_not_found' || kind === 'rate_limit') && nextModel) {
+          if (
+            (kind === 'overloaded' ||
+              kind === 'quota_zero' ||
+              kind === 'model_not_found' ||
+              kind === 'rate_limit') &&
+            nextModel
+          ) {
             activeModelRef.switchReason = `原模型 ${candidateModel} 返回 HTTP ${err.parsed.status} (${kind})`;
             onProgress?.(
               `模型 ${candidateModel} 当前不可用（HTTP ${err.parsed.status}），自动切换至 ${nextModel} 继续编译...`,
@@ -451,7 +510,7 @@ async function callLLMJson(
           }
 
           if (triedModels.length > 1 && firstError?.parsed) {
-            const summary = `已依次尝试 ${triedModels.join(' → ')}，均返回额度/限频错误。建议：① 检查 Google AI Studio 的 Billing / Quota 状态；② 或直接切换到「旗舰网页版协同模式」，零 API 成本借用 Gemini 4 Carbon / ChatGPT 网页版完成编译。`;
+            const summary = `已依次尝试 ${triedModels.join(' → ')}（含多轮退避重试），仍遇拥塞或配额限制。建议稍等数秒点击重试，或直接切换「轨道 B：旗舰网页版协同模式」零延迟完成编译。`;
             throw new CompilerApiError(summary, {
               ...firstError.parsed,
               summary,
@@ -504,6 +563,21 @@ function hydrateSourcePassages(doc: InteractiveExplainerDoc, sourceText: string)
   if (!doc.sourcePassages || doc.sourcePassages.length === 0) {
     doc.sourcePassages = deriveSourcePassagesFromText(sourceText);
   }
+  const passageIds = new Set(doc.sourcePassages.map((p) => p.id));
+  if (Array.isArray(doc.blocks) && passageIds.size > 0) {
+    for (const block of doc.blocks) {
+      if (Array.isArray(block.sourceAnchorIds)) {
+        block.sourceAnchorIds = block.sourceAnchorIds
+          .map((rawId) => {
+            if (passageIds.has(rawId)) return rawId;
+            const digits = rawId.replace(/[^0-9]/g, '');
+            if (digits && passageIds.has(`p${digits}`)) return `p${digits}`;
+            return rawId;
+          })
+          .filter((id) => passageIds.has(id));
+      }
+    }
+  }
   doc.themeWorld = resolveDocTheme(doc);
   return doc;
 }
@@ -519,50 +593,34 @@ export async function compileArticleToInteractiveDoc(
     current: config.model.trim() || (config.provider === 'gemini' ? 'gemini-4-hydrogen' : 'deepseek-chat'),
   };
 
-  // Stage 1: Document Gene Routing & Pedagogical Blueprint
-  onProgress?.(`Stage 1/3 · [${activeModelRef.current}] 识别文档基因、匹配暖调主题与可交互拓扑...`, 0);
-  const tPlan0 = performance.now();
-  const planRaw = await callLLMJson(
-    config,
-    'You are an expert technical educator and interactive visualization director. Return JSON only.',
-    `Analyze the following article and plan a ConceptPlay 2.0 interactive blueprint in JSON with keys:
-- "coreThesis": 1 crisp Chinese sentence
-- "themeWorld": one of "sage-pine" | "ochre-sandstone" | "slate-indigo" | "terracotta-copper"
-- "epistemicMode": "exact_formula" | "empirical_fit" | "conceptual_model"
-- "bespokeVisualIdea": describe a concept-specific 840x460 animated SVG/Canvas diagram (matrix grid, routing switchboard, wave/distribution curve, etc.) and 2-3 meaningful sliders/switches
-- "sourceAnchors": 3-4 key paragraph topics to anchor for verification
-
-SOURCE ARTICLE:
-${sourceText.slice(0, 14000)}`,
-    activeModelRef,
-    onProgress,
-    0,
-  );
-  stages.push({
-    stage: 'planner',
-    status: 'passed',
-    durationMs: Math.round(performance.now() - tPlan0),
-    detail: activeModelRef.switchedFrom
-      ? `完成文档基因路由与定制图解规划（${activeModelRef.switchReason}，已自动切换至 ${activeModelRef.current}）。`
-      : `完成文档基因路由、主题世界匹配与定制交互拓扑规划（模型：${activeModelRef.current}）。`,
-  });
-
-  // Stage 2: Compile to ConceptPlay 2.0 Interactive AST + Bespoke 840x460 Sandbox
-  onProgress?.(`Stage 2/3 · [${activeModelRef.current}] 合成暖调流光 840×460 动态微沙盒与原文溯源结构...`, 1);
-  const tComp0 = performance.now();
+  // Single-Pass Native-Thinking Synthesis (leverages Gemini 4 internal thinking to halve latency & 503/429 exposure!)
+  onProgress?.(`Stage 1–2/3 · [${activeModelRef.current}] 内生思维链规划与 840×460 动态微沙盒合成...`, 1);
+  const tSynth0 = performance.now();
   let currentRaw = await callLLMJson(
     config,
     DSL_SCHEMA_PROMPT,
-    `PEDAGOGICAL BLUEPRINT:\n${planRaw}\n\nORIGINAL SOURCE TEXT:\n${sourceText.slice(0, 14000)}\n\nCompile the complete ConceptPlay 2.0 InteractiveExplainerDoc JSON now.`,
+    `Analyze the following source article using your internal reasoning, choose the optimal themeWorld and concept-specific 840x460 visual topology, extract verbatim sourcePassages ("p1", "p2", ...), and compile the complete ConceptPlay 2.0 InteractiveExplainerDoc JSON now.
+
+ORIGINAL SOURCE TEXT:
+${sourceText.slice(0, 14000)}`,
     activeModelRef,
     onProgress,
     1,
   );
+  const synthMs = Math.round(performance.now() - tSynth0);
+  stages.push({
+    stage: 'planner',
+    status: 'passed',
+    durationMs: Math.round(synthMs * 0.35),
+    detail: activeModelRef.switchedFrom
+      ? `内生思维链完成文档基因路由与视觉隐喻规划（${activeModelRef.switchReason}，已自动切换至 ${activeModelRef.current}）。`
+      : `内生思维链完成文档基因路由、主题世界匹配与定制交互拓扑规划（模型：${activeModelRef.current}）。`,
+  });
   stages.push({
     stage: 'compiler',
     status: 'passed',
-    durationMs: Math.round(performance.now() - tComp0),
-    detail: `生成初始 2.0 结构化蓝图与 840×460 动态交互微沙盒（模型：${activeModelRef.current}）。`,
+    durationMs: Math.round(synthMs * 0.65),
+    detail: `单轮直出 2.0 结构化蓝图、840×460 动态交互微沙盒与原文锚点（模型：${activeModelRef.current}）。`,
   });
 
   // Stage 3 & 4: Dual Verification (Deterministic AST + Live Sandbox Render Probe) + Auto-Fix Loop

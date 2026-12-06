@@ -18,7 +18,12 @@ ALLOWED_FUNCS = {
     "abs": abs,
     "sqrt": lambda x: math.sqrt(max(0.0, float(x))),
     "log": lambda x: math.log(max(1e-9, float(x))),
+    "ln": lambda x: math.log(max(1e-9, float(x))),
     "exp": lambda x: math.exp(min(20.0, float(x))),
+    "sin": lambda x: math.sin(float(x)),
+    "cos": lambda x: math.cos(float(x)),
+    "floor": lambda x: math.floor(float(x)),
+    "ceil": lambda x: math.ceil(float(x)),
     "pow": math.pow,
     "clamp": lambda x, lo, hi: min(float(hi), max(float(lo), float(x))),
     "round": lambda x, d=0: round(float(x), int(d)),
@@ -83,6 +88,8 @@ def eval_safe_formula(expr: str, env: Dict[str, float]) -> float:
                 return 1.0 if left <= right else 0.0
             if isinstance(op, ast.Eq):
                 return 1.0 if abs(left - right) < 1e-9 else 0.0
+            if isinstance(op, ast.NotEq):
+                return 1.0 if abs(left - right) >= 1e-9 else 0.0
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             fn_name = node.func.id
             if fn_name not in ALLOWED_FUNCS:

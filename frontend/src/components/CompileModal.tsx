@@ -754,6 +754,20 @@ export function CompileModal({
                 <div className="space-y-2 flex-1">
                   <p className="leading-relaxed whitespace-pre-line">{errorMsg}</p>
                   <div className="flex flex-wrap items-center gap-3">
+                    {track === 'api' && (
+                      <button
+                        type="button"
+                        onClick={() => handleCompileApi()}
+                        disabled={compiling}
+                        style={{
+                          backgroundColor: 'var(--theme-primary)',
+                          color: 'var(--bg-canvas)',
+                        }}
+                        className="rounded-full px-3 py-1 text-[11px] font-medium cursor-pointer"
+                      >
+                        使用当前模型立即重试
+                      </button>
+                    )}
                     {track === 'api' &&
                       provider === 'gemini' &&
                       model !== 'gemini-4-hydrogen' && (
@@ -762,12 +776,13 @@ export function CompileModal({
                           onClick={() => handleCompileApi('gemini-4-hydrogen')}
                           disabled={compiling}
                           style={{
-                            backgroundColor: 'var(--theme-primary)',
-                            color: 'var(--bg-canvas)',
+                            backgroundColor: 'var(--bg-canvas)',
+                            color: 'var(--theme-primary)',
+                            borderColor: 'var(--theme-rim)',
                           }}
-                          className="rounded-full px-3 py-1 text-[11px] font-medium cursor-pointer"
+                          className="rounded-full border px-3 py-1 text-[11px] font-medium cursor-pointer"
                         >
-                          改用 gemini-4-hydrogen 立即重试
+                          改用 gemini-4-hydrogen 重试
                         </button>
                       )}
                     {track === 'api' && (

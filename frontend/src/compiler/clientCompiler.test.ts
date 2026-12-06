@@ -157,20 +157,17 @@ describe('Gemini 4 Dual-Track compiler, ranking & 2.0 sandbox resilience', () =>
           { status: 429 },
         );
       }
-      // Verify Gemini 4 passes thinkingConfig and 32768 maxOutputTokens
+      // Verify Gemini 4 passes thinkingConfig and 32768 maxOutputTokens in single-pass synthesis
       const body = JSON.parse(String(init?.body || '{}'));
       expect(body.generationConfig.maxOutputTokens).toBe(32768);
       expect(body.generationConfig.thinkingConfig.thinkingLevel).toBe('HIGH');
 
-      const isPlanner =
-        fetchMock.mock.calls.filter((c) => String(c[0]).includes('gemini-4-hydrogen')).length === 1;
-      const payload = isPlanner ? { coreThesis: 'fallback works' } : validDoc;
       return new Response(
         JSON.stringify({
           candidates: [
             {
               finishReason: 'STOP',
-              content: { parts: [{ text: JSON.stringify(payload) }] },
+              content: { parts: [{ text: JSON.stringify(validDoc) }] },
             },
           ],
         }),
@@ -242,4 +239,89 @@ describe('Gemini 4 Dual-Track compiler, ranking & 2.0 sandbox resilience', () =>
     expect(imported.sourcePassages?.length).toBeGreaterThanOrEqual(2);
     expect(imported.compilerTrace.model).toContain('Flagship Web Bridge');
   });
+
+  it('automatically retries HTTP 503 high-demand spike on gemini-4-hydrogen and succeeds', async () => {
+    const validDoc = {
+      id: 'retry-503-doc',
+      title: '503 自动退避重试测试',
+      subtitle: '验证高峰拥塞自动恢复',
+      category: '算法机制',
+      themeWorld: 'sage-pine',
+      readingMinutes: 3,
+      tldr: ['要点1', '要点2'],
+      sourceSummary: '测试源文',
+      sourcePassages: [{ id: 'p1', label: '§1', excerpt: '原文测试摘录。' }],
+      blocks: [
+        {
+          id: 'sb-1',
+          type: 'bespoke_sandbox',
+          title: '温度采样沙盒',
+          subtitle: '测试',
+          epistemicMode: 'exact_formula',
+          sourceAnchorIds: ['§1'],
+          params: [{ id: 't_val', label: '温度', min: 1, max: 10, step: 1, defaultValue: 5 }],
+          outputs: [{ id: 'o1', label: 'Ln 值', formula: 'round(ln(t_val), 2)', precision: 2 }],
+          sandboxHtml: SAMPLE_SANDBOX_HTML,
+          takeaway: '退避重试成功',
+        },
+        {
+          id: 'flow-1',
+          type: 'step_flow',
+          title: '流程',
+          subtitle: '测试',
+          steps: [
+            { id: 's1', badge: 'Step 1', title: '步骤1', summary: '摘要1', detail: '详情1' },
+            { id: 's2', badge: 'Step 2', title: '步骤2', summary: '摘要2', detail: '详情2' },
+          ],
+        },
+      ],
+    };
+
+    let callCount = 0;
+    const fetchMock = vi.fn(async () => {
+      callCount++;
+      if (callCount === 1) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 503,
+              message:
+                'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.',
+            },
+          }),
+          { status: 503 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: { parts: [{ text: JSON.stringify(validDoc) }] },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const progressLogs: string[] = [];
+    const doc = await compileArticleToInteractiveDoc(
+      '这是一段超过六十个字符的大模型温度采样与核采样原理测试文章，用于验证遇到 HTTP 503 云端拥塞时的自动退避重试与恢复能力。',
+      {
+        provider: 'gemini',
+        apiKey: 'AIzaSyTestKey12345678901234567890',
+        model: 'gemini-4-hydrogen',
+        thinkingLevel: 'HIGH',
+      },
+      (msg) => progressLogs.push(msg),
+    );
+
+    expect(callCount).toBe(2);
+    expect(doc.id).toBe('retry-503-doc');
+    expect(progressLogs.some((m) => m.includes('HTTP 503'))).toBe(true);
+    // Also verifies "§1" was auto-normalized to "p1"
+    expect(doc.blocks[0].sourceAnchorIds).toEqual(['p1']);
+  }, 10000);
 });
