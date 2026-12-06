@@ -1,8 +1,8 @@
-"""Deterministic Python AST formula evaluator & semantic validator for ConceptPlay DSL.
+"""Deterministic Python AST formula evaluator & semantic validator for ConceptPlay 2.0 DSL.
 
 Used both by the FastAPI server (`backend/app.py`) and the 20-Document Evaluation Suite
-(`eval/run_eval.py`) to verify compiled JSON documents and generate exact error feedback
-for the LLM Auto-Fix loop without executing untrusted Python/JS code.
+(`eval/run_eval.py`) to verify compiled JSON documents (including `bespoke_sandbox` and
+`factualOnly` compare matrices) and generate exact error feedback for the LLM Auto-Fix loop.
 """
 
 from __future__ import annotations
@@ -26,6 +26,8 @@ ALLOWED_FUNCS = {
 }
 
 IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+VALID_EPISTEMIC_MODES = {"exact_formula", "empirical_fit", "conceptual_model"}
+BANNED_SANDBOX_COLORS = ("#2563eb", "#0f172a", "#ff0000", "#00ff00", "#0000ff")
 
 
 def eval_safe_formula(expr: str, env: Dict[str, float]) -> float:
@@ -96,7 +98,7 @@ def eval_safe_formula(expr: str, env: Dict[str, float]) -> float:
 
 
 def validate_explainer_doc(doc: Any) -> Tuple[bool, List[str]]:
-    """Validate an InteractiveExplainerDoc dict and return (is_valid, error_messages)."""
+    """Validate a ConceptPlay 2.0 InteractiveExplainerDoc dict and return (is_valid, error_messages)."""
     errors: List[str] = []
     if not isinstance(doc, dict):
         return False, ["Document root must be a JSON object."]
@@ -114,6 +116,9 @@ def validate_explainer_doc(doc: Any) -> Tuple[bool, List[str]]:
         errors.append('"blocks" must contain at least 2 blocks.')
         return False, errors
 
+    passages = doc.get("sourcePassages")
+    passage_ids = {p.get("id") for p in passages if isinstance(p, dict) and p.get("id")} if isinstance(passages, list) else set()
+
     has_interactive = False
     for idx, block in enumerate(blocks):
         if not isinstance(block, dict):
@@ -122,13 +127,63 @@ def validate_explainer_doc(doc: Any) -> Tuple[bool, List[str]]:
         btype = block.get("type")
         prefix = f"blocks[{idx}] ({btype})"
 
-        if btype == "simulator":
+        anchor_ids = block.get("sourceAnchorIds")
+        if passage_ids and isinstance(anchor_ids, list):
+            for aid in anchor_ids:
+                if aid not in passage_ids:
+                    errors.append(f'{prefix}: sourceAnchorId "{aid}" not found in sourcePassages.')
+
+        if btype == "bespoke_sandbox":
+            has_interactive = True
+            ep_mode = block.get("epistemicMode")
+            if ep_mode not in VALID_EPISTEMIC_MODES:
+                errors.append(f'{prefix}: invalid epistemicMode "{ep_mode}".')
+
+            params = block.get("params")
+            env: Dict[str, float] = {}
+            if not isinstance(params, list) or not params:
+                errors.append(f"{prefix}: bespoke_sandbox requires non-empty params list.")
+            else:
+                for p in params:
+                    pid = str(p.get("id", ""))
+                    if not IDENT_RE.match(pid):
+                        errors.append(f'{prefix}: invalid param id "{pid}".')
+                    pmin, pmax, pstep = p.get("min"), p.get("max"), p.get("step")
+                    if not isinstance(pmin, (int, float)) or not isinstance(pmax, (int, float)) or pmin >= pmax:
+                        errors.append(f'{prefix}: param "{pid}" must have numeric min < max.')
+                    if not isinstance(pstep, (int, float)) or pstep <= 0:
+                        errors.append(f'{prefix}: param "{pid}" must have step > 0.')
+                    env[pid] = float(p.get("defaultValue", pmin if isinstance(pmin, (int, float)) else 1.0))
+
+            outputs = block.get("outputs")
+            if isinstance(outputs, list):
+                for out in outputs:
+                    try:
+                        eval_safe_formula(str(out.get("formula", "")), env)
+                    except ValueError as exc:
+                        errors.append(f'{prefix} output "{out.get("id")}": {exc}')
+
+            html = str(block.get("sandboxHtml", "")).strip()
+            lower_html = html.lower()
+            if len(html) < 120:
+                errors.append(f"{prefix}: sandboxHtml must be at least 120 characters.")
+            if "<svg" not in lower_html and "<canvas" not in lower_html:
+                errors.append(f"{prefix}: sandboxHtml must contain an <svg> or <canvas> element.")
+            if "renderConceptStage" not in html:
+                errors.append(f"{prefix}: sandboxHtml must define window.renderConceptStage.")
+            if re.search(r"Math\.random\s*\(", html):
+                errors.append(f"{prefix}: sandboxHtml must be deterministic (Math.random() forbidden).")
+            for banned in BANNED_SANDBOX_COLORS:
+                if banned in lower_html:
+                    errors.append(f'{prefix}: sandboxHtml contains banned color "{banned}".')
+
+        elif btype == "simulator":
             has_interactive = True
             params = block.get("params")
             if not isinstance(params, list) or not params:
                 errors.append(f"{prefix}: simulator requires non-empty params list.")
                 continue
-            env: Dict[str, float] = {}
+            env = {}
             for p in params:
                 pid = str(p.get("id", ""))
                 if not IDENT_RE.match(pid):
@@ -174,16 +229,23 @@ def validate_explainer_doc(doc: Any) -> Tuple[bool, List[str]]:
             has_interactive = True
             dims = block.get("dimensions")
             opts = block.get("options")
+            factual_only = bool(block.get("factualOnly", False))
             if not isinstance(dims, list) or len(dims) < 2 or not isinstance(opts, list) or len(opts) < 2:
                 errors.append(f"{prefix}: compare_matrix requires >=2 dimensions and >=2 options.")
             else:
                 dim_keys = [d.get("key") for d in dims]
                 for opt in opts:
-                    scores = opt.get("scores", {})
-                    for k in dim_keys:
-                        sc = scores.get(k)
-                        if not isinstance(sc, (int, float)) or sc < 1 or sc > 5:
-                            errors.append(f'{prefix}: option "{opt.get("name")}" invalid score for "{k}".')
+                    if factual_only:
+                        notes = opt.get("notes") or {}
+                        for k in dim_keys:
+                            if not str(notes.get(k, "")).strip():
+                                errors.append(f'{prefix}: factualOnly option "{opt.get("name")}" missing note for "{k}".')
+                    else:
+                        scores = opt.get("scores") or {}
+                        for k in dim_keys:
+                            sc = scores.get(k)
+                            if not isinstance(sc, (int, float)) or sc < 1 or sc > 5:
+                                errors.append(f'{prefix}: option "{opt.get("name")}" invalid score for "{k}".')
 
         elif btype == "deep_dive_cards":
             cards = block.get("cards")
@@ -196,15 +258,17 @@ def validate_explainer_doc(doc: Any) -> Tuple[bool, List[str]]:
             if not isinstance(qs, list) or not qs:
                 errors.append(f"{prefix}: quiz requires at least 1 question.")
             else:
-                for q_idx, q in enumerate(qs):
-                    choices = q.get("choices", [])
-                    c_idx = q.get("correctIndex", -1)
-                    if not isinstance(choices, list) or len(choices) < 2 or not (0 <= c_idx < len(choices)):
-                        errors.append(f"{prefix}.questions[{q_idx}]: invalid choices or correctIndex.")
+                for qidx, q in enumerate(qs):
+                    choices = q.get("choices")
+                    cidx = q.get("correctIndex")
+                    if not isinstance(choices, list) or len(choices) < 2:
+                        errors.append(f"{prefix}.questions[{qidx}]: requires >=2 choices.")
+                    elif not isinstance(cidx, int) or cidx < 0 or cidx >= len(choices):
+                        errors.append(f"{prefix}.questions[{qidx}]: correctIndex out of range.")
         else:
             errors.append(f'{prefix}: unsupported block type "{btype}".')
 
     if not has_interactive:
-        errors.append("Document must include at least one interactive block.")
+        errors.append("Document must contain at least one interactive block.")
 
     return len(errors) == 0, errors

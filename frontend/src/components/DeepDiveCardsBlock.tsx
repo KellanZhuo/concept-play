@@ -1,71 +1,146 @@
 import { useState } from 'react';
-import { BookOpen, ChevronDown } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { ChevronDown } from 'lucide-react';
 import type { DeepDiveCardsBlockData } from '../schema/dsl';
+import { LuminousStage } from './primitives/LuminousStage';
+import { SourceAnchorBadge } from './primitives/SourceAnchorBadge';
 
-export function DeepDiveCardsBlock({ block }: { block: DeepDiveCardsBlockData }) {
+export function DeepDiveCardsBlock({
+  block,
+  onSelectAnchor,
+  onRequestRecompile,
+}: {
+  block: DeepDiveCardsBlockData;
+  onSelectAnchor?: (anchorId: string) => void;
+  onRequestRecompile?: (blockId: string) => void;
+}) {
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({
     [block.cards[0]?.id ?? '']: true,
   });
 
-  const toggle = (id: string) => setOpenIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  const toggle = (id: string) =>
+    setOpenIds((prev) => ({ ...prev, [id]: !prev[id] }));
 
   return (
-    <section className="rounded-2xl border border-slate-200/90 bg-white shadow-sm overflow-hidden">
-      <div className="border-b border-slate-100 px-6 py-4 bg-slate-50/70">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-700 mb-0.5">
-          <BookOpen className="w-3.5 h-3.5" />
-          Progressive Disclosure · 分层概念深潜卡
-        </div>
-        <h3 className="text-lg font-bold text-slate-900">{block.title}</h3>
-        <p className="text-xs text-slate-500 mt-0.5">{block.subtitle}</p>
-      </div>
-
-      <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+    <LuminousStage
+      id={`block-${block.id}`}
+      title={block.title}
+      subtitle={block.subtitle}
+      narrativeLead={block.narrativeLead}
+      epistemicMode={block.epistemicMode}
+      epistemicNote={block.epistemicNote}
+      sourceAnchorIds={block.sourceAnchorIds}
+      onSelectAnchor={onSelectAnchor}
+      onRequestRecompile={onRequestRecompile ? () => onRequestRecompile(block.id) : undefined}
+    >
+      <div
+        data-interactive-zone="true"
+        className="grid grid-cols-1 md:grid-cols-2 gap-4"
+      >
         {block.cards.map((card) => {
           const isOpen = !!openIds[card.id];
           return (
             <div
               key={card.id}
-              className={`rounded-xl border transition ${
-                isOpen ? 'border-amber-300 bg-amber-50/20 shadow-xs' : 'border-slate-200 bg-white hover:border-slate-300'
-              }`}
+              style={{
+                backgroundColor: isOpen
+                  ? 'var(--bg-canvas)'
+                  : 'var(--bg-surface-soft)',
+                borderColor: isOpen
+                  ? 'var(--theme-rim)'
+                  : 'var(--border-hairline)',
+              }}
+              className="rounded-2xl border overflow-hidden transition-[background-color,border-color] duration-200 ease-out"
             >
               <button
                 type="button"
                 onClick={() => toggle(card.id)}
                 className="w-full p-4 text-left flex items-start justify-between gap-3 cursor-pointer"
               >
-                <div className="space-y-1">
-                  <span className="inline-block rounded bg-amber-100 text-amber-800 px-2 py-0.5 text-[11px] font-semibold">
-                    {card.tag}
-                  </span>
-                  <h4 className="font-bold text-slate-900 text-sm">{card.title}</h4>
-                  <p className="text-xs text-slate-600 leading-relaxed">{card.oneLiner}</p>
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      style={{
+                        backgroundColor: 'var(--theme-wash)',
+                        color: 'var(--theme-primary)',
+                      }}
+                      className="rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                    >
+                      {card.tag}
+                    </span>
+                    {card.sourceAnchorId && (
+                      <SourceAnchorBadge
+                        anchorId={card.sourceAnchorId}
+                        onSelect={onSelectAnchor}
+                      />
+                    )}
+                  </div>
+                  <h3
+                    style={{ color: 'var(--ink-primary)' }}
+                    className="font-medium text-sm leading-snug"
+                  >
+                    {card.title}
+                  </h3>
+                  <p
+                    style={{ color: 'var(--ink-muted)' }}
+                    className="text-xs leading-relaxed"
+                  >
+                    {card.oneLiner}
+                  </p>
                 </div>
                 <ChevronDown
-                  className={`w-4 h-4 text-slate-400 shrink-0 mt-1 transition-transform ${isOpen ? 'rotate-180 text-amber-700' : ''}`}
+                  style={{
+                    color: isOpen ? 'var(--theme-primary)' : 'var(--ink-subtle)',
+                  }}
+                  className={`w-4 h-4 shrink-0 mt-1 transition-transform duration-200 ease-out ${
+                    isOpen ? 'rotate-180' : ''
+                  }`}
                 />
               </button>
 
-              {isOpen && (
-                <div className="px-4 pb-4 pt-2 border-t border-slate-100 space-y-2.5 text-xs text-slate-700 leading-relaxed">
-                  <p>{card.deepExplanation}</p>
-                  {card.formulaOrCode && (
-                    <pre className="rounded-lg bg-slate-900 text-slate-100 p-3 font-mono text-[11px] overflow-x-auto">
-                      {card.formulaOrCode}
-                    </pre>
-                  )}
-                  {card.sourceQuote && (
-                    <blockquote className="border-l-2 border-amber-400 pl-2.5 italic text-slate-500">
-                      原文依据：{card.sourceQuote}
-                    </blockquote>
-                  )}
-                </div>
-              )}
+              <AnimatePresence initial={false}>
+                {isOpen && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.2, ease: 'easeOut' }}
+                    style={{
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--ink-body)',
+                    }}
+                    className="px-4 pb-4 pt-3 border-t space-y-3 text-xs leading-[1.7]"
+                  >
+                    <p>{card.deepExplanation}</p>
+                    {card.formulaOrCode && (
+                      <pre
+                        style={{
+                          backgroundColor: 'var(--bg-obsidian)',
+                          color: 'var(--ink-on-obsidian)',
+                        }}
+                        className="rounded-xl p-3 font-mono-code text-[11px] overflow-x-auto"
+                      >
+                        {card.formulaOrCode}
+                      </pre>
+                    )}
+                    {card.sourceQuote && (
+                      <blockquote
+                        style={{
+                          borderColor: 'var(--theme-primary)',
+                          color: 'var(--ink-muted)',
+                        }}
+                        className="border-l-2 pl-3 italic"
+                      >
+                        原文依据：{card.sourceQuote}
+                      </blockquote>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           );
         })}
       </div>
-    </section>
+    </LuminousStage>
   );
 }

@@ -1,51 +1,94 @@
-import type { InteractiveExplainerDoc } from '../schema/dsl';
+import {
+  resolveDocTheme,
+  THEME_TOKEN_MAP,
+  type InteractiveExplainerDoc,
+} from '../schema/dsl';
+import { buildSandboxSrcDoc } from '../components/BespokeSandboxBlock';
 
 /**
- * Exports any InteractiveExplainerDoc into a completely self-contained, zero-dependency
- * interactive single-file HTML document that works offline in any browser!
+ * Exports any ConceptPlay 2.0 InteractiveExplainerDoc into a completely self-contained,
+ * zero-dependency offline single-file HTML document inheriting the exact Warm Paper-Technical
+ * OKLCH palette, bespoke 840x460 animated sandboxes, and source passages.
  */
 export function exportStandaloneHtml(doc: InteractiveExplainerDoc): void {
+  const theme = resolveDocTheme(doc);
+  const t = THEME_TOKEN_MAP[theme];
+
+  // Pre-build sandbox srcDocs so offline single-file HTML renders bespoke 840x460 stages natively
+  const prebuiltSrcDocs: Record<string, string> = {};
+  for (const b of doc.blocks) {
+    if (b.type === 'bespoke_sandbox') {
+      const init: Record<string, number> = {};
+      for (const p of b.params) init[p.id] = p.defaultValue;
+      prebuiltSrcDocs[b.id] = buildSandboxSrcDoc(b.sandboxHtml, init, theme, false);
+    }
+  }
+
   const safeJson = JSON.stringify(doc).replace(/</g, '\\u003c');
+  const safeSrcDocs = JSON.stringify(prebuiltSrcDocs).replace(/</g, '\\u003c');
+
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(doc.title)} · ConceptPlay 互动图解</title>
+  <title>${escapeHtml(doc.title)} · ConceptPlay 2.0</title>
   <style>
+    :root {
+      --bg-canvas: ${t.bgCanvas};
+      --bg-surface-soft: ${t.bgSurfaceSoft};
+      --bg-recessed: ${t.bgRecessed};
+      --ink-primary: ${t.inkPrimary};
+      --ink-body: ${t.inkBody};
+      --ink-muted: ${t.inkMuted};
+      --border-hairline: ${t.borderHairline};
+      --theme-primary: ${t.themePrimary};
+      --theme-secondary: ${t.themeSecondary};
+      --theme-wash: ${t.themeWash};
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: "Inter", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif; background: #F8FAFC; color: #0F172A; line-height: 1.65; padding: 32px 16px 64px; }
-    .wrap { max-width: 920px; margin: 0 auto; }
-    .hero { background: linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%); color: #fff; padding: 32px; border-radius: 18px; margin-bottom: 24px; }
-    .badge { display: inline-block; background: rgba(255,255,255,0.14); color: #93C5FD; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; margin-bottom: 10px; }
-    h1 { font-size: 26px; line-height: 1.3; margin-bottom: 8px; }
-    .sub { color: #CBD5E1; font-size: 14px; margin-bottom: 16px; }
-    .tldr { background: rgba(255,255,255,0.08); border-radius: 12px; padding: 14px 18px; font-size: 13px; }
-    .tldr li { margin-left: 18px; margin-bottom: 4px; }
-    .card { background: #fff; border: 1px solid #E2E8F0; border-radius: 16px; padding: 24px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(15,23,42,0.04); }
-    .card h2 { font-size: 18px; margin-bottom: 4px; color: #0F172A; }
-    .card .desc { font-size: 13px; color: #64748B; margin-bottom: 16px; }
+    html, body {
+      overflow-x: clip;
+      font-family: "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      background: var(--bg-canvas);
+      color: var(--ink-primary);
+      line-height: 1.7;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 40px 20px 72px; }
+    .hero { max-width: 66ch; margin: 0 auto 36px; }
+    .pill { display: inline-block; background: var(--theme-wash); color: var(--theme-primary); padding: 3px 12px; border-radius: 999px; font-size: 12px; font-weight: 500; margin-bottom: 12px; }
+    h1 { font-family: Georgia, "Noto Serif SC", serif; font-size: 30px; font-weight: 500; line-height: 1.22; letter-spacing: -0.02em; margin-bottom: 10px; }
+    .sub { color: var(--ink-body); font-size: 16px; margin-bottom: 16px; }
+    details.tldr { background: var(--bg-surface-soft); border: 1px solid var(--border-hairline); border-radius: 16px; padding: 12px 16px; font-size: 14px; }
+    details.tldr summary { cursor: pointer; font-weight: 500; color: var(--theme-primary); }
+    details.tldr ul { margin-top: 10px; padding-left: 18px; color: var(--ink-body); }
+    .stage { background: rgba(255,253,249,0.88); border: 1px solid var(--border-hairline); border-radius: 24px; padding: 24px; margin-bottom: 28px; box-shadow: 0 12px 28px -8px rgba(32,26,18,0.06); }
+    .stage h2 { font-family: Georgia, "Noto Serif SC", serif; font-size: 21px; font-weight: 500; margin-bottom: 4px; }
+    .stage .desc { font-size: 13px; color: var(--ink-muted); margin-bottom: 16px; }
+    .sandbox-frame { width: 100%; aspect-ratio: 840 / 460; border: 1px solid var(--border-hairline); border-radius: 16px; background: var(--bg-surface-soft); display: block; margin-bottom: 16px; }
     .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
-    .slider-row { margin-bottom: 12px; background: #F8FAFC; padding: 10px 12px; border-radius: 10px; border: 1px solid #E2E8F0; }
-    .slider-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
-    input[type=range] { width: 100%; accent-color: #2563EB; }
-    .kpi { background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 12px; padding: 12px 14px; }
-    .kpi .k-label { font-size: 12px; color: #1E40AF; }
-    .kpi .k-val { font-size: 22px; font-weight: 700; color: #0F172A; font-family: monospace; }
+    .slider-row { margin-bottom: 12px; background: var(--bg-surface-soft); padding: 10px 14px; border-radius: 12px; border: 1px solid var(--border-hairline); }
+    .slider-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 500; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+    input[type=range] { width: 100%; accent-color: var(--theme-primary); }
+    .kpi { background: var(--theme-wash); border: 1px solid var(--border-hairline); border-radius: 14px; padding: 12px 14px; }
+    .kpi .k-label { font-size: 12px; color: var(--theme-primary); }
+    .kpi .k-val { font-size: 22px; font-weight: 500; font-family: monospace; font-variant-numeric: tabular-nums; }
     .step-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-    .step-btn { border: 1px solid #CBD5E1; background: #fff; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; }
-    .step-btn.active { background: #2563EB; color: #fff; border-color: #2563EB; }
-    .step-box { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 16px; font-size: 14px; }
-    .choice { display: block; width: 100%; text-align: left; border: 1px solid #CBD5E1; background: #fff; padding: 10px 12px; border-radius: 8px; margin-top: 8px; cursor: pointer; font-size: 13px; }
-    .choice.ok { border-color: #10B981; background: #ECFDF5; color: #065F46; font-weight: 600; }
-    .choice.bad { border-color: #F43F5E; background: #FFF1F2; color: #9F1239; }
-    footer { text-align: center; font-size: 12px; color: #64748B; margin-top: 28px; }
+    .step-btn { border: 1px solid var(--border-hairline); background: var(--bg-recessed); color: var(--ink-body); padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 500; cursor: pointer; }
+    .step-btn.active { background: var(--theme-primary); color: var(--bg-canvas); border-color: var(--theme-primary); }
+    .step-box { background: var(--bg-surface-soft); border: 1px solid var(--border-hairline); border-radius: 14px; padding: 16px; font-size: 14px; color: var(--ink-body); }
+    .choice { display: block; width: 100%; text-align: left; border: 1px solid var(--border-hairline); background: var(--bg-surface-soft); padding: 10px 14px; border-radius: 12px; margin-top: 8px; cursor: pointer; font-size: 13px; }
+    .choice.ok { border-color: #4e9460; background: rgba(78,148,96,0.12); font-weight: 500; }
+    .choice.bad { border-color: #b84a3e; background: rgba(184,74,62,0.11); }
+    .passage { background: var(--bg-surface-soft); border: 1px solid var(--border-hairline); border-radius: 14px; padding: 14px; margin-top: 10px; font-size: 13px; color: var(--ink-body); }
+    footer { text-align: center; font-size: 12px; color: var(--ink-muted); margin-top: 32px; }
   </style>
 </head>
 <body>
   <div class="wrap" id="app"></div>
   <script>
     const DOC = ${safeJson};
+    const SRCDOCS = ${safeSrcDocs};
     const FUNCS = {
       min: Math.min, max: Math.max, abs: Math.abs,
       sqrt: x => Math.sqrt(Math.max(0, x)),
@@ -57,55 +100,62 @@ export function exportStandaloneHtml(doc: InteractiveExplainerDoc): void {
       ifelse: (c, a, b) => (c > 0 ? a : b)
     };
     function evalFormula(expr, vars) {
-      // Replace ^ with ** for standard evaluation over validated safe AST expressions
       const jsExpr = expr.replace(/\\^/g, '**');
       const keys = [...Object.keys(FUNCS), ...Object.keys(vars)];
       const vals = [...Object.values(FUNCS), ...Object.values(vars)];
       return Function(...keys, 'return (' + jsExpr + ');')(...vals);
     }
+
     const root = document.getElementById('app');
-    let html = '<div class="hero"><span class="badge">' + DOC.category + ' · 约 ' + DOC.readingMinutes + ' 分钟互动阅读</span>';
-    html += '<h1>' + DOC.title + '</h1><div class="sub">' + DOC.subtitle + '</div>';
-    html += '<ul class="tldr">' + DOC.tldr.map(t => '<li>' + t + '</li>').join('') + '</ul></div>';
-    root.innerHTML = html;
+    let heroHtml = '<div class="hero"><span class="pill">' + DOC.category + ' · 约 ' + DOC.readingMinutes + ' 分钟精读</span>';
+    heroHtml += '<h1>' + DOC.title + '</h1><div class="sub">' + DOC.subtitle + '</div>';
+    heroHtml += '<details class="tldr"><summary>展开 ' + DOC.tldr.length + ' 条核心导读</summary><ul>' + DOC.tldr.map(t => '<li>' + t + '</li>').join('') + '</ul></details></div>';
+    root.innerHTML = heroHtml;
 
     DOC.blocks.forEach((b, bIdx) => {
-      const sec = document.createElement('div');
-      sec.className = 'card';
+      const sec = document.createElement('section');
+      sec.className = 'stage';
       sec.innerHTML = '<h2>' + b.title + '</h2><div class="desc">' + (b.subtitle || '') + '</div>';
-      if (b.type === 'simulator') {
+
+      if (b.type === 'bespoke_sandbox' || b.type === 'simulator') {
         const state = {};
         b.params.forEach(p => state[p.id] = p.defaultValue);
-        const container = document.createElement('div');
-        container.className = 'grid2';
+        let iframeEl = null;
+        if (b.type === 'bespoke_sandbox' && SRCDOCS[b.id]) {
+          iframeEl = document.createElement('iframe');
+          iframeEl.className = 'sandbox-frame';
+          iframeEl.setAttribute('sandbox', 'allow-scripts');
+          iframeEl.srcdoc = SRCDOCS[b.id];
+          sec.appendChild(iframeEl);
+        }
+        const grid = document.createElement('div'); grid.className = 'grid2';
         const left = document.createElement('div');
-        const right = document.createElement('div');
-        right.style.display = 'grid';
-        right.style.gap = '10px';
+        const right = document.createElement('div'); right.style.cssText = 'display:grid;gap:10px;align-content:start;';
         function renderOutputs() {
+          if (!b.outputs || !b.outputs.length) return;
           right.innerHTML = b.outputs.map(o => {
             const v = evalFormula(o.formula, state);
             const txt = Number(v).toFixed(o.precision ?? 1);
-            return '<div class="kpi"><div class="k-label">' + o.label + '</div><div class="k-val">' + txt + ' ' + (o.unit || '') + '</div><div style="font-size:12px;color:#475569;margin-top:4px">' + (o.interpretation || '') + '</div></div>';
+            return '<div class="kpi"><div class="k-label">' + o.label + '</div><div class="k-val">' + txt + ' ' + (o.unit || '') + '</div><div style="font-size:12px;color:var(--ink-muted);margin-top:4px">' + (o.interpretation || '') + '</div></div>';
           }).join('');
         }
         b.params.forEach(p => {
-          const row = document.createElement('div');
-          row.className = 'slider-row';
-          row.innerHTML = '<div class="slider-head"><span>' + p.label + '</span><span id="val-' + bIdx + '-' + p.id + '">' + p.defaultValue + (p.unit || '') + '</span></div>';
+          const row = document.createElement('div'); row.className = 'slider-row';
+          row.innerHTML = '<div class="slider-head"><span>' + p.label + '</span><span id="v-' + bIdx + '-' + p.id + '">' + p.defaultValue + (p.unit || '') + '</span></div>';
           const inp = document.createElement('input');
           inp.type = 'range'; inp.min = p.min; inp.max = p.max; inp.step = p.step; inp.value = p.defaultValue;
           inp.oninput = (e) => {
             state[p.id] = Number(e.target.value);
-            row.querySelector('#val-' + bIdx + '-' + p.id).textContent = state[p.id] + (p.unit || '');
+            row.querySelector('#v-' + bIdx + '-' + p.id).textContent = state[p.id] + (p.unit || '');
             renderOutputs();
+            if (iframeEl && iframeEl.contentWindow) iframeEl.contentWindow.postMessage({ type: 'CP_PARAMS', params: state }, '*');
           };
-          row.appendChild(inp);
-          left.appendChild(row);
+          row.appendChild(inp); left.appendChild(row);
         });
         renderOutputs();
-        container.appendChild(left); container.appendChild(right);
-        sec.appendChild(container);
+        grid.appendChild(left);
+        if (b.outputs && b.outputs.length) grid.appendChild(right);
+        sec.appendChild(grid);
       } else if (b.type === 'step_flow') {
         let active = 0;
         const tabs = document.createElement('div'); tabs.className = 'step-tabs';
@@ -115,42 +165,18 @@ export function exportStandaloneHtml(doc: InteractiveExplainerDoc): void {
           b.steps.forEach((s, idx) => {
             const btn = document.createElement('button');
             btn.className = 'step-btn' + (idx === active ? ' active' : '');
-            btn.textContent = (s.badge || ('Step ' + (idx + 1))) + ' · ' + s.title;
+            btn.textContent = (s.badge || ('Step ' + (idx + 1))) + ' ' + s.title;
             btn.onclick = () => { active = idx; renderStep(); };
             tabs.appendChild(btn);
           });
           const cur = b.steps[active];
           box.innerHTML = '<strong>' + cur.title + '</strong><p style="margin-top:6px">' + cur.detail + '</p>';
         }
-        renderStep();
-        sec.appendChild(tabs); sec.appendChild(box);
-      } else if (b.type === 'quiz') {
-        b.questions.forEach((q, qIdx) => {
-          const qDiv = document.createElement('div');
-          qDiv.style.marginBottom = '14px';
-          qDiv.innerHTML = '<div style="font-weight:600;font-size:14px">' + (qIdx + 1) + '. ' + q.question + '</div>';
-          const exp = document.createElement('div');
-          exp.style.cssText = 'display:none;margin-top:8px;padding:10px;background:#EFF6FF;border-radius:8px;font-size:12px;';
-          q.choices.forEach((c, cIdx) => {
-            const btn = document.createElement('button');
-            btn.className = 'choice';
-            btn.textContent = c;
-            btn.onclick = () => {
-              Array.from(qDiv.querySelectorAll('.choice')).forEach((el, i) => {
-                el.className = 'choice' + (i === q.correctIndex ? ' ok' : (i === cIdx ? ' bad' : ''));
-              });
-              exp.style.display = 'block';
-              exp.textContent = '解析：' + q.explanation;
-            };
-            qDiv.appendChild(btn);
-          });
-          qDiv.appendChild(exp);
-          sec.appendChild(qDiv);
-        });
+        renderStep(); sec.appendChild(tabs); sec.appendChild(box);
       } else if (b.type === 'compare_matrix') {
-        let tbl = '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="border-bottom:1px solid #CBD5E1"><th style="padding:8px;text-align:left">方案</th>' + b.dimensions.map(d => '<th style="padding:8px;text-align:left">' + d.label + '</th>').join('') + '</tr></thead><tbody>';
+        let tbl = '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="border-bottom:1px solid var(--border-hairline)"><th style="padding:8px;text-align:left">方案</th>' + b.dimensions.map(d => '<th style="padding:8px;text-align:left">' + d.label + '</th>').join('') + '</tr></thead><tbody>';
         b.options.forEach(o => {
-          tbl += '<tr style="border-bottom:1px solid #F1F5F9"><td style="padding:8px;font-weight:600">' + o.name + '</td>' + b.dimensions.map(d => '<td style="padding:8px"><strong>' + o.scores[d.key] + '/5</strong> · ' + (o.notes[d.key] || '') + '</td>').join('') + '</tr>';
+          tbl += '<tr style="border-bottom:1px solid var(--border-hairline)"><td style="padding:8px;font-weight:500">' + o.name + '</td>' + b.dimensions.map(d => '<td style="padding:8px">' + (!b.factualOnly && o.scores ? '<strong>' + o.scores[d.key] + '/5</strong> · ' : '') + (o.notes[d.key] || '') + '</td>').join('') + '</tr>';
         });
         tbl += '</tbody></table>';
         const wrap = document.createElement('div'); wrap.innerHTML = tbl; sec.appendChild(wrap);
@@ -158,17 +184,42 @@ export function exportStandaloneHtml(doc: InteractiveExplainerDoc): void {
         const g = document.createElement('div'); g.className = 'grid2';
         b.cards.forEach(c => {
           const item = document.createElement('div');
-          item.style.cssText = 'border:1px solid #E2E8F0;border-radius:10px;padding:14px;';
-          item.innerHTML = '<div style="font-size:11px;color:#B45309;font-weight:700">' + c.tag + '</div><div style="font-weight:700;margin:4px 0">' + c.title + '</div><div style="font-size:13px;color:#475569">' + c.deepExplanation + '</div>';
+          item.className = 'passage';
+          item.innerHTML = '<div style="font-size:11px;color:var(--theme-primary);font-weight:500">' + c.tag + '</div><div style="font-weight:500;margin:4px 0">' + c.title + '</div><p>' + c.deepExplanation + '</p>';
           g.appendChild(item);
         });
         sec.appendChild(g);
+      } else if (b.type === 'quiz') {
+        b.questions.forEach((q, qIdx) => {
+          const qDiv = document.createElement('div'); qDiv.style.marginBottom = '14px';
+          qDiv.innerHTML = '<div style="font-weight:500;font-size:14px">' + (qIdx + 1) + '. ' + q.question + '</div>';
+          const exp = document.createElement('div');
+          exp.style.cssText = 'display:none;margin-top:8px;padding:10px 12px;background:var(--theme-wash);border-radius:10px;font-size:12px;';
+          q.choices.forEach((c, cIdx) => {
+            const btn = document.createElement('button'); btn.className = 'choice'; btn.textContent = c;
+            btn.onclick = () => {
+              Array.from(qDiv.querySelectorAll('.choice')).forEach((el, i) => {
+                el.className = 'choice' + (i === q.correctIndex ? ' ok' : (i === cIdx ? ' bad' : ''));
+              });
+              exp.style.display = 'block'; exp.textContent = '解析：' + q.explanation;
+            };
+            qDiv.appendChild(btn);
+          });
+          qDiv.appendChild(exp); sec.appendChild(qDiv);
+        });
       }
       root.appendChild(sec);
     });
 
+    if (DOC.sourcePassages && DOC.sourcePassages.length) {
+      const srcSec = document.createElement('section');
+      srcSec.className = 'stage';
+      srcSec.innerHTML = '<h2>原文溯源段落</h2><div class="desc">' + (DOC.sourceSummary || '') + '</div>' + DOC.sourcePassages.map(p => '<div class="passage"><strong>' + p.label + '</strong><p style="margin-top:4px">' + p.excerpt + '</p></div>').join('');
+      root.appendChild(srcSec);
+    }
+
     const ft = document.createElement('footer');
-    ft.textContent = 'Generated by ConceptPlay · AI Interactive Explainer Compiler (github.com/KellanZhuo/concept-play)';
+    ft.textContent = 'Exported from ConceptPlay 2.0 · Offline Self-Contained Interactive Explainer';
     root.appendChild(ft);
   </script>
 </body>
@@ -178,15 +229,15 @@ export function exportStandaloneHtml(doc: InteractiveExplainerDoc): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${doc.id || 'concept-play-explainer'}.html`;
+  a.download = `${doc.id || 'conceptplay-explainer'}.html`;
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
+  a.remove();
   URL.revokeObjectURL(url);
 }
 
-function escapeHtml(str: string): string {
-  return str
+function escapeHtml(s: string): string {
+  return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

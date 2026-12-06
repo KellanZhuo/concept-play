@@ -34,7 +34,13 @@ from validator import validate_explainer_doc  # noqa: E402
 
 def call_gemini(api_key: str, model: str, system_prompt: str, user_prompt: str, json_mode: bool = True) -> str:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    gen_cfg: Dict[str, Any] = {"temperature": 0.3}
+    is_gemini4 = model.lower().startswith("gemini-4-")
+    gen_cfg: Dict[str, Any] = {
+        "temperature": 0.35,
+        "maxOutputTokens": 32768 if is_gemini4 else 16384,
+    }
+    if is_gemini4:
+        gen_cfg["thinkingConfig"] = {"thinkingLevel": "HIGH"}
     if json_mode:
         gen_cfg["responseMimeType"] = "application/json"
     resp = requests.post(
@@ -48,7 +54,9 @@ def call_gemini(api_key: str, model: str, system_prompt: str, user_prompt: str, 
     )
     resp.raise_for_status()
     data = resp.json()
-    return data["candidates"][0]["content"]["parts"][0]["text"]
+    parts = data["candidates"][0]["content"]["parts"]
+    non_thought = [p.get("text", "") for p in parts if not p.get("thought") and isinstance(p.get("text"), str)]
+    return "".join(non_thought) if non_thought else parts[0]["text"]
 
 
 def check_raw_html_quality(html: str) -> Dict[str, bool]:
@@ -99,7 +107,44 @@ def run_dry_check(corpus: List[Dict[str, str]]) -> None:
     broken_doc["blocks"][0]["outputs"][0]["formula"] = "2 * r"
     ok2, errs2 = validate_explainer_doc(broken_doc)
     assert ok2 and not errs2
-    print("Dry-run deterministic validator check PASSED (20/20 corpus entries verified ready).")
+
+    # Verify ConceptPlay 2.0 bespoke_sandbox validation
+    sandbox_doc = {
+        "id": "sandbox-dry",
+        "title": "Demo 2.0",
+        "subtitle": "Fixed stage test",
+        "tldr": ["Point 1", "Point 2"],
+        "sourcePassages": [{"id": "p1", "label": "§1", "excerpt": "Source excerpt."}],
+        "blocks": [
+            {
+                "id": "sb1",
+                "type": "bespoke_sandbox",
+                "title": "Matrix Stage",
+                "subtitle": "Sub",
+                "epistemicMode": "exact_formula",
+                "sourceAnchorIds": ["p1"],
+                "params": [{"id": "r", "label": "Rank", "min": 1, "max": 8, "step": 1, "defaultValue": 4}],
+                "outputs": [{"id": "o1", "label": "Params", "formula": "202 * r"}],
+                "sandboxHtml": "<svg viewBox='0 0 840 460'><rect x='40' y='40' width='120' height='120' fill='var(--theme-primary)'/></svg><script>window.renderConceptStage=function(p,t){return p.r+t;};</script>",
+                "takeaway": "Verified.",
+            },
+            {
+                "id": "cmp1",
+                "type": "compare_matrix",
+                "title": "Factual Matrix",
+                "subtitle": "No fake scores",
+                "factualOnly": True,
+                "dimensions": [{"key": "d1", "label": "D1"}, {"key": "d2", "label": "D2"}],
+                "options": [
+                    {"id": "a", "name": "A", "tagline": "T", "notes": {"d1": "N1", "d2": "N2"}},
+                    {"id": "b", "name": "B", "tagline": "T", "notes": {"d1": "N1", "d2": "N2"}},
+                ],
+            },
+        ],
+    }
+    ok3, errs3 = validate_explainer_doc(sandbox_doc)
+    assert ok3 and not errs3, f"Sandbox dry-run failed: {errs3}"
+    print("Dry-run deterministic validator check PASSED (20/20 corpus + 2.0 bespoke_sandbox verified ready).")
 
 
 def main() -> None:
@@ -116,7 +161,7 @@ def main() -> None:
         return
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip()
     if not api_key or api_key == "your_gemini_api_key_here":
         raise SystemExit("Please set GEMINI_API_KEY in .env before running --live.")
 

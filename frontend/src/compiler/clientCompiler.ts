@@ -1,17 +1,23 @@
 import {
+  deriveSourcePassagesFromText,
+  resolveDocTheme,
   validateExplainerDoc,
   type CompilerTraceStage,
+  type InteractiveBlock,
   type InteractiveExplainerDoc,
 } from '../schema/dsl';
+import { probeBespokeSandboxes } from './sandboxProbe';
 
 export type ProviderType = 'gemini' | 'openai_compat';
+export type GeminiThinkingLevel = 'MEDIUM' | 'HIGH' | 'XHIGH';
 
 export type CompileConfig = {
   provider: ProviderType;
   apiKey: string;
   model: string;
   baseUrl?: string; // Used when provider === 'openai_compat'
-  fallbackModels?: string[]; // Ordered fallback models (e.g. free-tier flash models) on 429 limit=0 / 404
+  thinkingLevel?: GeminiThinkingLevel;
+  fallbackModels?: string[]; // Ordered free-tier 4th/3.8th-gen fallback models on 429 limit=0 / 404
 };
 
 export type CompileProgressCallback = (stepLabel: string, stageIndex: number) => void;
@@ -23,15 +29,21 @@ export type RankedGeminiModel = {
   tier: GeminiModelTier;
 };
 
+/**
+ * 2026.12 Gemini 4 + 3.8 Lineup:
+ *   - Free Tier 4th-gen workhorse: gemini-4-hydrogen (1M context, HIGH/XHIGH thinking)
+ *   - Free Tier backups: gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite
+ *   - Paid Tier Gemini 4 frontier: gemini-4-neon, gemini-4-argon, gemini-4-carbon
+ *   - Legacy 2.5 / 2.0 / 1.5 models are explicitly excluded!
+ */
 const PREFERRED_GEMINI_ORDER = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
-  'gemini-flash-latest',
-  'gemini-flash-lite-latest',
-  'gemini-2.5-pro',
-  'gemini-pro-latest',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-4-neon',
+  'gemini-4-argon',
+  'gemini-4-carbon',
 ];
 
 const EXCLUDED_MODEL_KEYWORDS = [
@@ -47,23 +59,32 @@ const EXCLUDED_MODEL_KEYWORDS = [
   'aqa',
   'veo',
   'imagen',
+  'gemini-2.5',
+  'gemini-2.0',
+  'gemini-1.5',
+  'gemini-1.0',
 ];
 
 export function classifyGeminiModel(id: string): GeminiModelTier {
   const lower = id.toLowerCase();
   if (
-    lower.includes('preview') ||
-    lower.includes('exp') ||
-    lower.includes('neon') ||
-    lower.includes('thinking') ||
-    lower.includes('customtools')
+    lower === 'gemini-4-hydrogen' ||
+    lower.startsWith('gemini-4-hydrogen-') ||
+    lower.includes('3.8-flash') ||
+    lower.includes('3.6-flash') ||
+    lower.includes('3.5-flash') ||
+    lower.includes('3.1-flash')
   ) {
-    return 'experimental';
-  }
-  if (lower.includes('flash')) {
     return 'recommended';
   }
-  return 'standard';
+  if (
+    lower.startsWith('gemini-4-carbon') ||
+    lower.startsWith('gemini-4-neon') ||
+    lower.startsWith('gemini-4-argon')
+  ) {
+    return 'standard';
+  }
+  return 'experimental';
 }
 
 export function rankGeminiModels(rawIds: string[]): RankedGeminiModel[] {
@@ -150,7 +171,7 @@ export function parseGeminiHttpError(status: number, model: string, rawText: str
     return {
       status,
       kind: 'model_not_found',
-      summary: `模型「${model}」当前不支持文本编译接口或已下线，请切换至 gemini-2.5-flash 等稳定模型。`,
+      summary: `模型「${model}」当前不支持文本编译接口或已下线，请切换至 gemini-4-hydrogen 等 4 代模型。`,
       rawDetail: rawText,
     };
   }
@@ -165,7 +186,7 @@ export function parseGeminiHttpError(status: number, model: string, rawText: str
       return {
         status,
         kind: 'quota_zero',
-        summary: `模型「${model}」在当前 API Key 套餐下可用额度为 0（常见于免费层调用 Pro / 实验预览版模型，或当日免费额度已用完）。请切换至 gemini-2.5-flash / gemini-2.5-flash-lite，或在 Google AI Studio 检查 Billing 状态。`,
+        summary: `模型「${model}」在当前 API Key 套餐下可用额度为 0（Gemini 4 Carbon / Neon / Argon 需在 Google Cloud Billing 激活 Paid Tier；零成本请直接选用免费层支持的 gemini-4-hydrogen 或切换到「旗舰网页版协同模式」）。`,
         rawDetail: rawText,
       };
     }
@@ -174,7 +195,7 @@ export function parseGeminiHttpError(status: number, model: string, rawText: str
       status,
       kind: 'rate_limit',
       retryAfterSec: retryAfterSec ?? 15,
-      summary: `模型「${model}」触发了请求频率限制（HTTP 429），建议等待 ${retryAfterSec ?? 15} 秒后重试或切换 Flash 轻量模型。`,
+      summary: `模型「${model}」触发了请求频率限制（HTTP 429），建议等待 ${retryAfterSec ?? 15} 秒后重试或切换至 gemini-4-hydrogen。`,
       rawDetail: rawText,
     };
   }
@@ -206,7 +227,7 @@ export function extractGeminiResponseText(data: unknown): string {
   })?.candidates?.[0];
 
   const parts = candidate?.content?.parts || [];
-  // Filter out Gemini 2.5/3.x thinking parts so only the actual JSON payload is returned
+  // Filter out Gemini 4 thinking parts so only the actual JSON payload is returned
   const nonThoughtParts = parts.filter((p) => !p.thought && typeof p.text === 'string');
   const text = (nonThoughtParts.length > 0 ? nonThoughtParts : parts)
     .map((p) => p.text || '')
@@ -222,94 +243,84 @@ export function extractGeminiResponseText(data: unknown): string {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const DSL_SCHEMA_PROMPT = `You are the ConceptPlay Interactive Document Compiler.
-Transform the user's raw technical/product/research text into a rich, accurate, interactive explainer JSON document strictly matching this TypeScript specification:
+const DSL_SCHEMA_PROMPT = `You are the ConceptPlay 2.0 Interactive Explainer Compiler.
+Transform the user's raw technical/product/research text into a high-craft, source-grounded interactive explainer JSON document strictly matching this TypeScript specification:
 
 {
   "id": "kebab-case-id",
-  "title": "吸引人且精准的中文主标题",
-  "subtitle": "一句话副标题点明核心机制与交互实验内容",
-  "category": "领域分类标签（如 AI 架构 / 算法原理 / 产品策略）",
+  "title": "精准克制的中文主标题（避免浮夸营销词）",
+  "subtitle": "一句话核心命题（<= 40字），点明机制本质",
+  "category": "领域分类（如 算法机制 / 系统架构 / 产品策略 / 评测归因）",
+  "themeWorld": "sage-pine" | "ochre-sandstone" | "slate-indigo" | "terracotta-copper",
   "readingMinutes": 4,
-  "tldr": ["核心要点1（含具体机制或数字）", "核心要点2", "核心要点3"],
-  "sourceSummary": "一句话概括源材料核心主题",
+  "tldr": ["核心要点1（含真实机制或原文数字）", "核心要点2", "核心要点3"],
+  "sourceSummary": "一句话概括源材料来源与范围",
+  "sourcePassages": [
+    // 3 to 5 verbatim/faithful source passages with IDs "p1", "p2", "p3"... for bidirectional grounding
+    { "id": "p1", "label": "§1 · 核心段落主题", "excerpt": "忠实摘录原文关键段落", "highlightQuote": "最关键的一句原话" }
+  ],
   "blocks": [
-    // MUST include 3 to 4 blocks total, starting with a "simulator" block and a "step_flow" block, plus "compare_matrix" or "deep_dive_cards" and "quiz"!
+    // MUST include 3 blocks total:
+    // 1) A primary "bespoke_sandbox" block (custom 840x460 animated SVG/Canvas mechanism visualization!)
+    // 2) A "step_flow" block OR "compare_matrix" block (use factualOnly: true unless source has genuine numeric scores!)
+    // 3) A "quiz" block OR "deep_dive_cards" block
     {
-      "id": "sim-1",
-      "type": "simulator",
-      "title": "模拟器标题",
-      "subtitle": "副标题",
-      "intuition": "通俗解释参数之间的联动直觉",
+      "id": "sandbox-1",
+      "type": "bespoke_sandbox",
+      "title": "定制交互原理实验舱标题",
+      "subtitle": "一句话说明拖动参数观察到的因果变化",
+      "narrativeLead": "2-3句冷静流畅的编辑部风格引导正文，交代为什么这个机制反直觉，准备引出下方实验。",
+      "epistemicMode": "exact_formula" | "empirical_fit" | "conceptual_model",
+      "epistemicNote": "诚实标注本实验是原文精确公式、实测拟合还是定性机制示意，绝不把定性示意伪装成论文实测。",
+      "sourceAnchorIds": ["p1", "p2"],
       "params": [
-        // 2 to 3 sliders. CRITICAL: id MUST be a valid ASCII identifier like "chunk_size", "top_k", "temp" (NO spaces or hyphens!)
-        { "id": "param_a", "label": "中文参数名", "unit": "单位", "min": 1, "max": 100, "step": 1, "defaultValue": 20, "description": "简短说明" }
+        // 2 to 3 sliders/toggles. CRITICAL: id MUST be valid ASCII identifier like "rank_r", "top_k", "mode"
+        { "id": "param_a", "label": "中文参数名", "unit": "单位", "min": 1, "max": 10, "step": 1, "defaultValue": 4, "description": "简短物理含义" }
       ],
       "outputs": [
-        // 2 to 3 KPI outputs. CRITICAL: formula may ONLY use numbers, +, -, *, /, ^, parentheses, param IDs defined above, and functions: min, max, abs, round, sqrt, log, exp, clamp, pow, ifelse
-        { "id": "out_1", "label": "输出指标名", "unit": "%", "formula": "round(100 - param_a * 0.5, 1)", "precision": 1, "highlight": true, "interpretation": "一句话解读" }
+        // Optional 2 KPI readouts (ONLY include when genuine quantitative formula exists! Formula may ONLY use numbers, +, -, *, /, ^, (), param IDs, min, max, abs, round, sqrt, log, exp, clamp, pow, ifelse)
+        { "id": "out_1", "label": "关键指标", "unit": "%", "formula": "round(param_a * 10, 1)", "precision": 1, "highlight": true, "interpretation": "一句话解读" }
       ],
-      "sweepParamId": "param_a", // MUST exactly match one of params[].id!
-      "chartType": "line", // "line" or "bar"
-      "chartYLabel": "纵轴含义",
-      "chartSeries": [
-        { "label": "曲线1名称", "formula": "100 - param_a * 0.5", "color": "#2563EB" }
-      ],
+      "sandboxHtml": "<svg id='stage' viewBox='0 0 840 460' preserveAspectRatio='xMidYMid meet'>...</svg><script>window.renderConceptStage = function(params, t) { /* Pure deterministic update from (params, t) using var(--theme-primary), var(--theme-secondary), var(--theme-wash), var(--ink-primary), var(--ink-muted), url(#cp-soft-glow). NO Math.random(), NO #2563EB/#0F172A! Keep all elements inside x:28..812, y:28..432, font-size >= 12.5px, direct inline labels. */ };</script>",
       "takeaway": "实验背后的核心规律总结"
     },
     {
       "id": "flow-1",
       "type": "step_flow",
       "title": "核心流程步进拆解",
-      "subtitle": "点击逐步查看输入输出变化",
+      "subtitle": "逐步查看状态与数据流转",
+      "narrativeLead": "简短衔接过渡段。",
+      "sourceAnchorIds": ["p2"],
       "steps": [
-        // 3 to 4 steps
-        { "id": "s1", "badge": "Step 1 · 阶段名", "title": "步骤标题", "summary": "一句话摘要", "detail": "详细原理解释", "inputExample": "输入示例", "outputExample": "输出示例", "metricTag": "关键指标标签" }
+        { "id": "s1", "badge": "Step 1", "title": "步骤标题", "summary": "一句话摘要", "detail": "详细原理解释", "inputExample": "输入", "outputExample": "输出", "metricTag": "关键状态", "sourceAnchorId": "p2" }
       ]
     },
     {
       "id": "cmp-1",
       "type": "compare_matrix",
-      "title": "不同方案权衡对比",
-      "subtitle": "多维度评分（必须为 1 到 5 的整数）",
+      "title": "方案权衡对照",
+      "subtitle": "基于原文事实的多维拆解（严禁虚构打分）",
+      "factualOnly": true,
+      "sourceAnchorIds": ["p3"],
       "dimensions": [
-        { "key": "d1", "label": "维度1" },
-        { "key": "d2", "label": "维度2" },
-        { "key": "d3", "label": "维度3" }
+        { "key": "d1", "label": "核心机制" },
+        { "key": "d2", "label": "适用边界" }
       ],
       "options": [
-        {
-          "id": "opt1",
-          "name": "方案名称",
-          "tagline": "定位简述",
-          "recommended": true,
-          "scores": { "d1": 5, "d2": 4, "d3": 4 }, // EVERY dimension key MUST have a number 1..5!
-          "notes": { "d1": "说明1", "d2": "说明2", "d3": "说明3" }
-        }
-      ]
-    },
-    {
-      "id": "quiz-1",
-      "type": "quiz",
-      "title": "核心概念盲区快测",
-      "subtitle": "检验是否真正理解关键机制",
-      "questions": [
-        {
-          "id": "q1",
-          "question": "有深度的反直觉问题？",
-          "choices": ["选项A", "选项B", "选项C", "选项D"],
-          "correctIndex": 1, // 0-based valid index into choices
-          "explanation": "清晰透彻的解析"
-        }
+        { "id": "opt1", "name": "方案A", "tagline": "定位", "recommended": true, "notes": { "d1": "基于原文的事实说明", "d2": "局限与代价" } },
+        { "id": "opt2", "name": "方案B", "tagline": "定位", "notes": { "d1": "基于原文的事实说明", "d2": "局限与代价" } }
       ]
     }
   ]
 }
 
-STRICT RULES:
+STRICT VISUAL & ENGINEERING CONTRACT FOR bespoke_sandbox:
 1. Return ONLY raw valid JSON (no markdown code fences, no commentary).
-2. Every variable name inside any "formula" MUST be defined in that simulator block's "params[].id" list! Never reference undefined variables.
-3. All text content should be clear, insightful Simplified Chinese.`;
+2. Fixed Logical Stage: SVG MUST use viewBox="0 0 840 460" with all elements safely inside x: 28..812, y: 28..432, font-size >= 12.5px, CJK box width >= chars * 14 + 28px.
+3. Palette Inheritance: NEVER hardcode #2563EB, #0F172A, #FF0000, #00FF00, #0000FF. Use CSS variables var(--theme-primary), var(--theme-secondary), var(--theme-wash), var(--theme-glow), var(--bg-canvas), var(--bg-recessed), var(--ink-primary), var(--ink-muted), and filter="url(#cp-soft-glow)".
+4. Deterministic Pure Render: window.renderConceptStage(params, t) MUST be a pure deterministic function of (params, t). NEVER call Math.random() inside renderConceptStage.
+5. Epistemic Honesty: Do NOT fabricate fake linear formulas or 1..5 scores for qualitative articles! Use conceptual_model + factualOnly: true instead.
+6. Every sourceAnchorId MUST match an id in sourcePassages.`;
 
 function extractJsonObject(raw: string): unknown {
   const trimmed = raw.trim();
@@ -328,19 +339,30 @@ async function invokeSingleGeminiCall(
   model: string,
   systemPrompt: string,
   userPrompt: string,
+  thinkingLevel: GeminiThinkingLevel = 'HIGH',
 ): Promise<string> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const isGemini4 = model.toLowerCase().startsWith('gemini-4-');
+
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.35,
+    maxOutputTokens: isGemini4 ? 32768 : 16384,
+    responseMimeType: 'application/json',
+  };
+
+  if (isGemini4) {
+    generationConfig.thinkingConfig = {
+      thinkingLevel,
+    };
+  }
+
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig: {
-        temperature: 0.3,
-        maxOutputTokens: 8192,
-        responseMimeType: 'application/json',
-      },
+      generationConfig,
     }),
   });
   if (!res.ok) {
@@ -373,7 +395,7 @@ async function callLLMJson(
 ): Promise<string> {
   if (config.provider === 'gemini') {
     const apiKey = config.apiKey.trim();
-    const primary = activeModelRef.current || config.model.trim() || 'gemini-2.5-flash';
+    const primary = activeModelRef.current || config.model.trim() || 'gemini-4-hydrogen';
     const candidates = Array.from(
       new Set([primary, ...(config.fallbackModels || []).map((m) => m.trim()).filter(Boolean)]),
     );
@@ -385,10 +407,15 @@ async function callLLMJson(
       const candidateModel = candidates[idx];
       triedModels.push(candidateModel);
 
-      // Up to 2 attempts per model if hit by transient RPM rate-limit with short retryDelay
       for (let rateAttempt = 0; rateAttempt < 2; rateAttempt++) {
         try {
-          const text = await invokeSingleGeminiCall(apiKey, candidateModel, systemPrompt, userPrompt);
+          const text = await invokeSingleGeminiCall(
+            apiKey,
+            candidateModel,
+            systemPrompt,
+            userPrompt,
+            config.thinkingLevel || 'HIGH',
+          );
           if (candidateModel !== activeModelRef.current) {
             activeModelRef.switchedFrom = activeModelRef.current;
             activeModelRef.current = candidateModel;
@@ -401,13 +428,8 @@ async function callLLMJson(
           if (!firstError) firstError = err;
 
           const { kind, retryAfterSec } = err.parsed;
+          if (kind === 'auth') throw err;
 
-          // Auth errors won't be fixed by switching models
-          if (kind === 'auth') {
-            throw err;
-          }
-
-          // Transient rate limit with reasonable retry window -> wait and retry once before falling back
           if (kind === 'rate_limit' && rateAttempt === 0 && (retryAfterSec ?? 15) <= 25) {
             const waitSec = Math.max(3, retryAfterSec ?? 10);
             onProgress?.(
@@ -418,7 +440,6 @@ async function callLLMJson(
             continue;
           }
 
-          // Zero quota / model not found / persistent 429 -> try next fallback model if available
           const nextModel = candidates[idx + 1];
           if ((kind === 'quota_zero' || kind === 'model_not_found' || kind === 'rate_limit') && nextModel) {
             activeModelRef.switchReason = `原模型 ${candidateModel} 返回 HTTP ${err.parsed.status} (${kind})`;
@@ -429,9 +450,8 @@ async function callLLMJson(
             break;
           }
 
-          // Exhausted all candidates
           if (triedModels.length > 1 && firstError?.parsed) {
-            const summary = `已依次尝试 ${triedModels.join(' → ')}，均返回额度/限频错误。常见原因：① Google AI Studio 免费层当日额度已耗尽或所在区域限制免费额度（limit: 0）；② 需要在 AI Studio 检查该 API Key 所属项目的 Billing / Quota 状态。`;
+            const summary = `已依次尝试 ${triedModels.join(' → ')}，均返回额度/限频错误。建议：① 检查 Google AI Studio 的 Billing / Quota 状态；② 或直接切换到「旗舰网页版协同模式」，零 API 成本借用 Gemini 4 Carbon / ChatGPT 网页版完成编译。`;
             throw new CompilerApiError(summary, {
               ...firstError.parsed,
               summary,
@@ -457,7 +477,7 @@ async function callLLMJson(
     },
     body: JSON.stringify({
       model: activeModelRef.current || config.model.trim() || 'deepseek-chat',
-      temperature: 0.3,
+      temperature: 0.35,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: systemPrompt },
@@ -480,6 +500,14 @@ async function callLLMJson(
   return text;
 }
 
+function hydrateSourcePassages(doc: InteractiveExplainerDoc, sourceText: string): InteractiveExplainerDoc {
+  if (!doc.sourcePassages || doc.sourcePassages.length === 0) {
+    doc.sourcePassages = deriveSourcePassagesFromText(sourceText);
+  }
+  doc.themeWorld = resolveDocTheme(doc);
+  return doc;
+}
+
 export async function compileArticleToInteractiveDoc(
   sourceText: string,
   config: CompileConfig,
@@ -488,44 +516,44 @@ export async function compileArticleToInteractiveDoc(
   const tStart = performance.now();
   const stages: CompilerTraceStage[] = [];
   const activeModelRef: ActiveModelRef = {
-    current: config.model.trim() || (config.provider === 'gemini' ? 'gemini-2.5-flash' : 'deepseek-chat'),
+    current: config.model.trim() || (config.provider === 'gemini' ? 'gemini-4-hydrogen' : 'deepseek-chat'),
   };
 
-  // Stage 1: Concept & Pedagogical Structure Planning
-  onProgress?.(`Stage 1/3 · [${activeModelRef.current}] 拆解核心概念与可交互数学/流程结构...`, 0);
+  // Stage 1: Document Gene Routing & Pedagogical Blueprint
+  onProgress?.(`Stage 1/3 · [${activeModelRef.current}] 识别文档基因、匹配暖调主题与可交互拓扑...`, 0);
   const tPlan0 = performance.now();
   const planRaw = await callLLMJson(
     config,
-    'You are an expert technical educator and interactive visualization architect. Return JSON only.',
-    `Analyze the following article and plan an interactive explainer blueprint in JSON with keys:
-- "coreThesis": 1-sentence core thesis
-- "simulatorIdea": what quantitative trade-off can be modeled with 2-3 sliders and formulas
-- "flowStages": list of 3-4 sequential mechanism steps
-- "quizTrap": 1 counter-intuitive misconception to test
+    'You are an expert technical educator and interactive visualization director. Return JSON only.',
+    `Analyze the following article and plan a ConceptPlay 2.0 interactive blueprint in JSON with keys:
+- "coreThesis": 1 crisp Chinese sentence
+- "themeWorld": one of "sage-pine" | "ochre-sandstone" | "slate-indigo" | "terracotta-copper"
+- "epistemicMode": "exact_formula" | "empirical_fit" | "conceptual_model"
+- "bespokeVisualIdea": describe a concept-specific 840x460 animated SVG/Canvas diagram (matrix grid, routing switchboard, wave/distribution curve, etc.) and 2-3 meaningful sliders/switches
+- "sourceAnchors": 3-4 key paragraph topics to anchor for verification
 
 SOURCE ARTICLE:
-${sourceText.slice(0, 12000)}`,
+${sourceText.slice(0, 14000)}`,
     activeModelRef,
     onProgress,
     0,
   );
-  const tPlanMs = Math.round(performance.now() - tPlan0);
   stages.push({
     stage: 'planner',
     status: 'passed',
-    durationMs: tPlanMs,
+    durationMs: Math.round(performance.now() - tPlan0),
     detail: activeModelRef.switchedFrom
-      ? `完成源文本命题抽取与建模规划（${activeModelRef.switchReason}，已自动容错切换至 ${activeModelRef.current}）。`
-      : `完成源文本核心命题抽取、参数权衡建模规划与步进链路拆解（模型：${activeModelRef.current}）。`,
+      ? `完成文档基因路由与定制图解规划（${activeModelRef.switchReason}，已自动切换至 ${activeModelRef.current}）。`
+      : `完成文档基因路由、主题世界匹配与定制交互拓扑规划（模型：${activeModelRef.current}）。`,
   });
 
-  // Stage 2: Compile to Structured Interactive DSL
-  onProgress?.(`Stage 2/3 · [${activeModelRef.current}] 编译生成 5 类受控交互积木 DSL...`, 1);
+  // Stage 2: Compile to ConceptPlay 2.0 Interactive AST + Bespoke 840x460 Sandbox
+  onProgress?.(`Stage 2/3 · [${activeModelRef.current}] 合成暖调流光 840×460 动态微沙盒与原文溯源结构...`, 1);
   const tComp0 = performance.now();
   let currentRaw = await callLLMJson(
     config,
     DSL_SCHEMA_PROMPT,
-    `PEDAGOGICAL PLAN:\n${planRaw}\n\nORIGINAL SOURCE TEXT:\n${sourceText.slice(0, 12000)}\n\nCompile the complete InteractiveExplainerDoc JSON now.`,
+    `PEDAGOGICAL BLUEPRINT:\n${planRaw}\n\nORIGINAL SOURCE TEXT:\n${sourceText.slice(0, 14000)}\n\nCompile the complete ConceptPlay 2.0 InteractiveExplainerDoc JSON now.`,
     activeModelRef,
     onProgress,
     1,
@@ -534,58 +562,62 @@ ${sourceText.slice(0, 12000)}`,
     stage: 'compiler',
     status: 'passed',
     durationMs: Math.round(performance.now() - tComp0),
-    detail: `生成初始 InteractiveExplainerDoc 结构化蓝图（模型：${activeModelRef.current}）。`,
+    detail: `生成初始 2.0 结构化蓝图与 840×460 动态交互微沙盒（模型：${activeModelRef.current}）。`,
   });
 
-  // Stage 3 & 4: Deterministic Validation + Up to 2 Self-Healing Auto-Fix Rounds
-  let parsedDoc: unknown = null;
+  // Stage 3 & 4: Dual Verification (Deterministic AST + Live Sandbox Render Probe) + Auto-Fix Loop
+  let parsedDoc: InteractiveExplainerDoc | null = null;
   let autoFixRounds = 0;
   const maxRetries = 2;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     onProgress?.(
       attempt === 0
-        ? 'Stage 3/3 · 运行确定性 Schema、公式求值与引用闭包校验...'
-        : `Auto-Fix 第 ${attempt} 轮 · [${activeModelRef.current}] 自动修复校验异常并重新验证...`,
+        ? 'Stage 3/3 · 运行确定性 AST 校验 + 沙盒离屏渲染探针...'
+        : `Auto-Fix 第 ${attempt} 轮 · [${activeModelRef.current}] 自动修复契约与沙盒异常...`,
       2,
     );
 
     const tVal0 = performance.now();
     let validationErrors: string[] = [];
     try {
-      parsedDoc = extractJsonObject(currentRaw);
-      const check = validateExplainerDoc(parsedDoc);
-      validationErrors = check.errors;
+      const rawObj = extractJsonObject(currentRaw) as InteractiveExplainerDoc;
+      hydrateSourcePassages(rawObj, sourceText);
+      const check = validateExplainerDoc(rawObj);
+      validationErrors = [...check.errors];
+      if (validationErrors.length === 0) {
+        const probeErrors = await probeBespokeSandboxes(rawObj);
+        validationErrors.push(...probeErrors);
+      }
+      parsedDoc = rawObj;
     } catch (parseErr) {
       validationErrors = [`JSON Parse Error: ${(parseErr as Error).message}`];
     }
     const valMs = Math.round(performance.now() - tVal0);
 
-    if (validationErrors.length === 0) {
+    if (validationErrors.length === 0 && parsedDoc) {
       stages.push({
         stage: 'validator',
         status: 'passed',
         durationMs: Math.max(8, valMs),
-        detail: `全部确定性语法、公式求值与维度边界校验通过（Auto-Fix 轮次：${autoFixRounds}）。`,
+        detail: `双层验证（确定性 AST + 沙盒渲染探针 + 原文锚点闭包）全部通过（Auto-Fix 轮次：${autoFixRounds}）。`,
       });
-      const finalDoc = parsedDoc as InteractiveExplainerDoc;
-      finalDoc.id = finalDoc.id || `compiled-${Date.now()}`;
-      finalDoc.compilerTrace = {
+      parsedDoc.id = parsedDoc.id || `compiled-${Date.now()}`;
+      parsedDoc.compilerTrace = {
         model: `${activeModelRef.current} (${config.provider})`,
         totalDurationMs: Math.round(performance.now() - tStart),
         autoFixRounds,
         validationPassed: true,
         stages,
       };
-      return finalDoc;
+      return parsedDoc;
     }
 
-    // Record caught issues
     stages.push({
       stage: 'validator',
       status: 'repaired',
       durationMs: Math.max(8, valMs),
-      detail: `捕获 ${validationErrors.length} 处确定性契约冲突，打回触发自动修复。`,
+      detail: `双层校验捕获 ${validationErrors.length} 处契约/沙盒异常，自动打回修复。`,
       issuesCaught: validationErrors,
     });
 
@@ -598,7 +630,7 @@ ${sourceText.slice(0, 12000)}`,
     currentRaw = await callLLMJson(
       config,
       DSL_SCHEMA_PROMPT,
-      `Your previous JSON output failed deterministic validation with these exact errors:
+      `Your previous ConceptPlay 2.0 JSON failed Dual Verification with these exact errors:
 ${validationErrors.map((e, i) => `${i + 1}. ${e}`).join('\n')}
 
 PREVIOUS BROKEN JSON:
@@ -618,4 +650,112 @@ Fix ALL errors above and return the corrected complete JSON object ONLY.`,
   }
 
   throw new Error('Unexpected compiler exit.');
+}
+
+// ============================================================================
+// Track B: Zero-API Flagship Web Bridge (Gemini 4 Carbon / ChatGPT / Claude)
+// ============================================================================
+
+export function buildFlagshipBridgePrompt(sourceText: string): string {
+  return `${DSL_SCHEMA_PROMPT}
+
+====================
+ORIGINAL SOURCE ARTICLE
+====================
+${sourceText.trim().slice(0, 16000)}
+
+Output ONLY the single valid ConceptPlay 2.0 JSON object (no surrounding prose).`;
+}
+
+export async function importFlagshipBridgeJson(
+  rawJsonText: string,
+  sourceText: string,
+): Promise<InteractiveExplainerDoc> {
+  const t0 = performance.now();
+  const parsed = extractJsonObject(rawJsonText) as InteractiveExplainerDoc;
+  hydrateSourcePassages(parsed, sourceText);
+
+  const astCheck = validateExplainerDoc(parsed);
+  const probeErrors = astCheck.valid ? await probeBespokeSandboxes(parsed) : [];
+  const allErrors = [...astCheck.errors, ...probeErrors];
+
+  if (allErrors.length > 0) {
+    throw new Error(`旗舰协同样本未通过双层校验（可复制以下报错让网页端模型一次修正）：\n${allErrors.join('\n')}`);
+  }
+
+  parsed.id = parsed.id || `bridge-${Date.now()}`;
+  parsed.compilerTrace = {
+    model: 'Flagship Web Bridge (零 API 成本协同导入)',
+    totalDurationMs: Math.max(12, Math.round(performance.now() - t0)),
+    autoFixRounds: 0,
+    validationPassed: true,
+    stages: [
+      {
+        stage: 'compiler',
+        status: 'passed',
+        durationMs: 0,
+        detail: '接收外部旗舰模型（Gemini 4 Carbon / ChatGPT / Codex）生成的 2.0 蓝图与动态沙盒。',
+      },
+      {
+        stage: 'validator',
+        status: 'passed',
+        durationMs: Math.max(12, Math.round(performance.now() - t0)),
+        detail: '通过本地确定性 AST 公式闭包校验、沙盒渲染探针与原文段落锚点绑定。',
+      },
+    ],
+  };
+
+  return parsed;
+}
+
+// ============================================================================
+// Block-Level Local Recompilation (Refine one chamber without wiping the doc)
+// ============================================================================
+
+export async function recompileSingleBlock(
+  doc: InteractiveExplainerDoc,
+  blockId: string,
+  userInstruction: string,
+  config: CompileConfig,
+): Promise<InteractiveExplainerDoc> {
+  const targetIdx = doc.blocks.findIndex((b) => b.id === blockId);
+  if (targetIdx === -1) {
+    throw new Error(`未找到目标模块 "${blockId}"。`);
+  }
+  const targetBlock = doc.blocks[targetIdx];
+  const activeModelRef: ActiveModelRef = {
+    current: config.model.trim() || (config.provider === 'gemini' ? 'gemini-4-hydrogen' : 'deepseek-chat'),
+  };
+
+  const raw = await callLLMJson(
+    config,
+    DSL_SCHEMA_PROMPT,
+    `Refine ONLY this single ConceptPlay 2.0 block according to the user's instruction, preserving its "id" ("${targetBlock.id}") and valid sourceAnchorIds from ${JSON.stringify((doc.sourcePassages || []).map((p) => p.id))}.
+
+USER REFINEMENT INSTRUCTION:
+${userInstruction}
+
+CURRENT BLOCK JSON:
+${JSON.stringify(targetBlock, null, 2)}
+
+Return ONLY the single updated block JSON object (not the whole document).`,
+    activeModelRef,
+  );
+
+  const updatedBlock = extractJsonObject(raw) as InteractiveBlock;
+  updatedBlock.id = targetBlock.id;
+
+  const nextDoc: InteractiveExplainerDoc = {
+    ...doc,
+    blocks: doc.blocks.map((b, i) => (i === targetIdx ? updatedBlock : b)),
+  };
+
+  const check = validateExplainerDoc(nextDoc);
+  const probeErrors = check.valid ? await probeBespokeSandboxes(nextDoc) : [];
+  const allErrors = [...check.errors, ...probeErrors];
+  if (allErrors.length > 0) {
+    throw new Error(`局部重编校验未通过：${allErrors.join('; ')}`);
+  }
+
+  return nextDoc;
 }

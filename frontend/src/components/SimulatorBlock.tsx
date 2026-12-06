@@ -1,10 +1,18 @@
 import { useMemo, useState } from 'react';
-import { RotateCcw, Sliders, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { evaluateSafeFormula, type SimulatorBlockData } from '../schema/dsl';
+import { LuminousStage } from './primitives/LuminousStage';
+import { TactileSlider } from './primitives/TactileSlider';
 
-const SERIES_COLORS = ['#2563EB', '#0D9488', '#D97706', '#7C3AED'];
-
-export function SimulatorBlock({ block }: { block: SimulatorBlockData }) {
+export function SimulatorBlock({
+  block,
+  onSelectAnchor,
+  onRequestRecompile,
+}: {
+  block: SimulatorBlockData;
+  onSelectAnchor?: (anchorId: string) => void;
+  onRequestRecompile?: (blockId: string) => void;
+}) {
   const initialVars = useMemo(() => {
     const map: Record<string, number> = {};
     for (const p of block.params) map[p.id] = p.defaultValue;
@@ -12,8 +20,6 @@ export function SimulatorBlock({ block }: { block: SimulatorBlockData }) {
   }, [block]);
 
   const [vars, setVars] = useState<Record<string, number>>(initialVars);
-
-  const reset = () => setVars(initialVars);
 
   const computedOutputs = useMemo(() => {
     return block.outputs.map((out) => {
@@ -24,12 +30,14 @@ export function SimulatorBlock({ block }: { block: SimulatorBlockData }) {
         val = 0;
       }
       const digits = out.precision ?? 1;
-      const formatted = Number.isInteger(val) && digits === 0 ? String(val) : val.toFixed(digits);
+      const formatted =
+        Number.isInteger(val) && digits === 0 ? String(val) : val.toFixed(digits);
       return { ...out, raw: val, formatted };
     });
   }, [block.outputs, vars]);
 
-  const sweepParam = block.params.find((p) => p.id === block.sweepParamId) ?? block.params[0];
+  const sweepParam =
+    block.params.find((p) => p.id === block.sweepParamId) ?? block.params[0];
 
   const sweepPoints = useMemo(() => {
     if (!sweepParam) return [];
@@ -48,7 +56,11 @@ export function SimulatorBlock({ block }: { block: SimulatorBlockData }) {
       const count = 9;
       for (let i = 0; i < count; i++) {
         const raw = sweepParam.min + (span * i) / (count - 1);
-        points.push(Number.isInteger(sweepParam.step) ? Math.round(raw) : Number(raw.toFixed(2)));
+        points.push(
+          Number.isInteger(sweepParam.step)
+            ? Math.round(raw)
+            : Number(raw.toFixed(2)),
+        );
       }
     }
     return points;
@@ -72,9 +84,7 @@ export function SimulatorBlock({ block }: { block: SimulatorBlockData }) {
   const maxY = useMemo(() => {
     let m = 1;
     for (const pt of chartData) {
-      for (const v of pt.values) {
-        if (v > m) m = v;
-      }
+      for (const v of pt.values) if (v > m) m = v;
     }
     return m * 1.12;
   }, [chartData]);
@@ -82,111 +92,108 @@ export function SimulatorBlock({ block }: { block: SimulatorBlockData }) {
   const minY = useMemo(() => {
     let m = 0;
     for (const pt of chartData) {
-      for (const v of pt.values) {
-        if (v < m) m = v;
-      }
+      for (const v of pt.values) if (v < m) m = v;
     }
     return m < 0 ? m * 1.1 : 0;
   }, [chartData]);
 
   const currentSweepValue = sweepParam ? vars[sweepParam.id] : 0;
+  const W = 540;
+  const H = 220;
+  const PAD = { top: 18, right: 22, bottom: 32, left: 46 };
+  const plotW = W - PAD.left - PAD.right;
+  const plotH = H - PAD.top - PAD.bottom;
+
+  const xOf = (idx: number) =>
+    PAD.left + (chartData.length > 1 ? (idx / (chartData.length - 1)) * plotW : plotW / 2);
+  const yOf = (val: number) => {
+    const span = Math.max(1e-6, maxY - minY);
+    return PAD.top + plotH - ((val - minY) / span) * plotH;
+  };
+
+  const seriesStrokes = ['var(--theme-primary)', 'var(--theme-secondary)', 'var(--ink-muted)'];
 
   return (
-    <section className="rounded-2xl border border-slate-200/90 bg-white shadow-sm overflow-hidden">
-      {/* Header */}
-      <div className="border-b border-slate-100 bg-gradient-to-r from-slate-900 via-slate-800 to-blue-950 px-6 py-4 text-white flex items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-300 mb-1">
-            <Sliders className="w-3.5 h-3.5" />
-            Interactive Parameter Simulator · 实时参数联动实验
-          </div>
-          <h3 className="text-lg font-bold tracking-tight">{block.title}</h3>
-          <p className="text-xs text-slate-300 mt-0.5">{block.subtitle}</p>
-        </div>
-        <button
-          type="button"
-          onClick={reset}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-medium text-white transition cursor-pointer shrink-0"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          重置默认
-        </button>
-      </div>
-
-      <div className="p-6 space-y-6">
-        {/* Intuition callout */}
-        <div className="rounded-xl bg-blue-50/70 border border-blue-100 px-4 py-3 text-sm text-slate-700 leading-relaxed">
-          <span className="font-semibold text-blue-900">直觉引导：</span>
-          {block.intuition}
-        </div>
+    <LuminousStage
+      id={`block-${block.id}`}
+      title={block.title}
+      subtitle={block.subtitle}
+      narrativeLead={block.narrativeLead}
+      epistemicMode={block.epistemicMode || 'empirical_fit'}
+      epistemicNote={block.epistemicNote}
+      sourceAnchorIds={block.sourceAnchorIds}
+      onSelectAnchor={onSelectAnchor}
+      onReset={() => setVars(initialVars)}
+      onRequestRecompile={onRequestRecompile ? () => onRequestRecompile(block.id) : undefined}
+    >
+      <div className="space-y-6">
+        {block.intuition && (
+          <p
+            style={{ color: 'var(--ink-body)' }}
+            className="text-sm leading-[1.7] max-w-[66ch]"
+          >
+            {block.intuition}
+          </p>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Sliders column */}
-          <div className="lg:col-span-5 space-y-4 rounded-xl bg-slate-50 p-4 border border-slate-200/70">
-            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              拖动参数观察实时变化
-            </div>
-            {block.params.map((p) => {
-              const val = vars[p.id] ?? p.defaultValue;
-              const isSweep = sweepParam?.id === p.id;
-              return (
-                <div key={p.id} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-sm">
-                    <label htmlFor={`param-${block.id}-${p.id}`} className="font-semibold text-slate-800 flex items-center gap-1.5">
-                      {p.label}
-                      {isSweep && (
-                        <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
-                          横轴变量
-                        </span>
-                      )}
-                    </label>
-                    <span className="font-mono font-bold text-blue-700 bg-white px-2 py-0.5 rounded border border-slate-200 text-xs">
-                      {val}
-                      {p.unit ? ` ${p.unit}` : ''}
-                    </span>
-                  </div>
-                  <input
-                    id={`param-${block.id}-${p.id}`}
-                    type="range"
-                    min={p.min}
-                    max={p.max}
-                    step={p.step}
-                    value={val}
-                    onChange={(e) => setVars((prev) => ({ ...prev, [p.id]: Number(e.target.value) }))}
-                    className="w-full h-2 rounded-lg bg-slate-200 cursor-pointer"
-                  />
-                  <div className="flex justify-between text-[11px] text-slate-400 font-mono">
-                    <span>{p.min}{p.unit || ''}</span>
-                    {p.description && <span className="font-sans text-slate-500 truncate px-2">{p.description}</span>}
-                    <span>{p.max}{p.unit || ''}</span>
-                  </div>
-                </div>
-              );
-            })}
+          {/* Sliders */}
+          <div className="lg:col-span-5 space-y-5">
+            {block.params.map((p) => (
+              <TactileSlider
+                key={p.id}
+                id={`param-${block.id}-${p.id}`}
+                label={p.label}
+                value={vars[p.id] ?? p.defaultValue}
+                min={p.min}
+                max={p.max}
+                step={p.step}
+                unit={p.unit}
+                description={p.description}
+                isSweep={sweepParam?.id === p.id}
+                onChange={(next) => setVars((prev) => ({ ...prev, [p.id]: next }))}
+              />
+            ))}
           </div>
 
-          {/* Outputs + Live SVG Chart column */}
+          {/* KPI Readouts + Warm Luminous SVG Chart */}
           <div className="lg:col-span-7 space-y-4">
-            {/* KPI Output Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {computedOutputs.map((out) => (
                 <div
                   key={out.id}
-                  className={`rounded-xl p-3.5 border transition ${
-                    out.highlight
-                      ? 'bg-gradient-to-br from-blue-600 to-indigo-700 text-white border-blue-600 shadow-sm'
-                      : 'bg-white border-slate-200 text-slate-900'
-                  }`}
+                  style={{
+                    backgroundColor: out.highlight
+                      ? 'var(--theme-wash)'
+                      : 'var(--bg-surface-soft)',
+                    borderColor: out.highlight
+                      ? 'var(--theme-rim)'
+                      : 'var(--border-hairline)',
+                  }}
+                  className="rounded-2xl border p-3.5 space-y-1"
                 >
-                  <div className={`text-xs font-medium ${out.highlight ? 'text-blue-100' : 'text-slate-500'}`}>
+                  <div
+                    style={{
+                      color: out.highlight ? 'var(--theme-primary)' : 'var(--ink-muted)',
+                    }}
+                    className="text-xs font-medium"
+                  >
                     {out.label}
                   </div>
-                  <div className="mt-1 text-xl font-bold font-mono tracking-tight">
+                  <div
+                    style={{
+                      color: out.highlight ? 'var(--theme-primary)' : 'var(--ink-primary)',
+                    }}
+                    className="text-xl font-mono-code font-medium tabular-nums"
+                  >
                     {out.formatted}
-                    {out.unit && <span className="text-xs font-normal ml-1 opacity-85">{out.unit}</span>}
+                    {out.unit && <span className="text-xs ml-1 font-normal">{out.unit}</span>}
                   </div>
                   {out.interpretation && (
-                    <div className={`mt-1 text-[11px] leading-snug ${out.highlight ? 'text-blue-100' : 'text-slate-500'}`}>
+                    <div
+                      style={{ color: 'var(--ink-muted)' }}
+                      className="text-[11px] leading-snug"
+                    >
                       {out.interpretation}
                     </div>
                   )}
@@ -194,18 +201,28 @@ export function SimulatorBlock({ block }: { block: SimulatorBlockData }) {
               ))}
             </div>
 
-            {/* Crisp Responsive SVG Chart */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div className="text-xs font-semibold text-slate-700">
-                  {block.chartYLabel}（随 <span className="text-blue-700">{sweepParam?.label}</span> 变化曲线）
-                </div>
+            <div
+              data-interactive-zone="true"
+              style={{
+                backgroundColor: 'var(--bg-surface-soft)',
+                borderColor: 'var(--border-hairline)',
+              }}
+              className="rounded-2xl border p-4 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span style={{ color: 'var(--ink-body)' }} className="font-medium">
+                  {block.chartYLabel}
+                </span>
                 <div className="flex flex-wrap items-center gap-3">
-                  {block.chartSeries.map((s, idx) => (
-                    <span key={s.label} className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                  {block.chartSeries.map((s, sIdx) => (
+                    <span
+                      key={s.label}
+                      style={{ color: 'var(--ink-muted)' }}
+                      className="inline-flex items-center gap-1.5 text-[11px]"
+                    >
                       <span
+                        style={{ backgroundColor: seriesStrokes[sIdx % seriesStrokes.length] }}
                         className="w-2.5 h-2.5 rounded-full"
-                        style={{ backgroundColor: s.color || SERIES_COLORS[idx % SERIES_COLORS.length] }}
                       />
                       {s.label}
                     </span>
@@ -213,128 +230,126 @@ export function SimulatorBlock({ block }: { block: SimulatorBlockData }) {
                 </div>
               </div>
 
-              <svg viewBox="0 0 520 205" className="w-full h-48 overflow-visible select-none">
-                {/* Horizontal grid lines */}
+              <svg
+                viewBox={`0 0 ${W} ${H}`}
+                className="w-full h-auto block"
+                role="img"
+                aria-label={block.chartYLabel}
+              >
+                <defs>
+                  <linearGradient id={`sim-wash-${block.id}`} x1="0%" y1="0%" x2="0%" y2="100%">
+                    <stop offset="0%" stopColor="var(--theme-primary)" stopOpacity="0.2" />
+                    <stop offset="100%" stopColor="var(--theme-primary)" stopOpacity="0.01" />
+                  </linearGradient>
+                  <filter id={`sim-glow-${block.id}`} x="-30%" y="-30%" width="160%" height="160%">
+                    <feGaussianBlur stdDeviation="3" result="b" />
+                    <feMerge>
+                      <feMergeNode in="b" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+
                 {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-                  const y = 18 + (1 - t) * 150;
-                  const val = minY + t * (maxY - minY);
+                  const yVal = minY + (maxY - minY) * t;
+                  const y = yOf(yVal);
                   return (
                     <g key={t}>
-                      <line x1={44} y1={y} x2={504} y2={y} stroke="#E2E8F0" strokeDasharray={t === 0 ? undefined : '3 3'} />
-                      <text x={38} y={y + 3.5} textAnchor="end" className="fill-slate-400 text-[10px] font-mono">
-                        {Math.abs(val) >= 100 ? Math.round(val) : val.toFixed(1)}
+                      <line
+                        x1={PAD.left}
+                        x2={W - PAD.right}
+                        y1={y}
+                        y2={y}
+                        stroke="var(--border-hairline)"
+                        strokeDasharray="3 4"
+                      />
+                      <text
+                        x={PAD.left - 8}
+                        y={y + 4}
+                        textAnchor="end"
+                        fontSize="11"
+                        fill="var(--ink-subtle)"
+                        className="tabular-nums"
+                      >
+                        {yVal >= 100 ? Math.round(yVal) : yVal.toFixed(1)}
                       </text>
                     </g>
                   );
                 })}
 
-                {/* Bars or Lines */}
-                {block.chartType === 'bar' ? (
-                  chartData.map((pt, i) => {
-                    const groupW = 440 / Math.max(1, chartData.length);
-                    const barW = Math.min(24, (groupW * 0.68) / Math.max(1, pt.values.length));
-                    const centerX = 54 + i * groupW + groupW / 2;
-                    const isCurrent = sweepParam && Math.abs(pt.x - currentSweepValue) <= sweepParam.step * 0.55;
-                    return (
-                      <g key={pt.x}>
-                        {isCurrent && (
-                          <rect
-                            x={centerX - groupW * 0.44}
-                            y={14}
-                            width={groupW * 0.88}
-                            height={158}
-                            rx={6}
-                            fill="#DBEAFE"
-                            opacity={0.45}
+                {block.chartSeries.map((s, sIdx) => {
+                  const stroke = seriesStrokes[sIdx % seriesStrokes.length];
+                  const pts = chartData.map((pt, i) => `${xOf(i).toFixed(1)},${yOf(pt.values[sIdx]).toFixed(1)}`);
+                  const areaD =
+                    pts.length > 1
+                      ? `M ${xOf(0).toFixed(1)},${yOf(minY).toFixed(1)} L ${pts.join(' L ')} L ${xOf(pts.length - 1).toFixed(1)},${yOf(minY).toFixed(1)} Z`
+                      : '';
+                  return (
+                    <g key={s.label}>
+                      {sIdx === 0 && areaD && (
+                        <path d={areaD} fill={`url(#sim-wash-${block.id})`} />
+                      )}
+                      <polyline
+                        fill="none"
+                        stroke={stroke}
+                        strokeWidth={sIdx === 0 ? 2.5 : 2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        points={pts.join(' ')}
+                      />
+                      {chartData.map((pt, i) => {
+                        const isCur = Math.abs(pt.x - currentSweepValue) < 1e-6;
+                        return (
+                          <circle
+                            key={i}
+                            cx={xOf(i)}
+                            cy={yOf(pt.values[sIdx])}
+                            r={isCur ? 5.5 : 3}
+                            fill={isCur ? stroke : 'var(--bg-canvas)'}
+                            stroke={stroke}
+                            strokeWidth={isCur ? 2 : 1.75}
+                            filter={isCur ? `url(#sim-glow-${block.id})` : undefined}
                           />
-                        )}
-                        {pt.values.map((v, sIdx) => {
-                          const norm = Math.max(0, (v - minY) / Math.max(1e-6, maxY - minY));
-                          const h = norm * 150;
-                          const x = centerX - (pt.values.length * barW) / 2 + sIdx * barW;
-                          const color = block.chartSeries[sIdx]?.color || SERIES_COLORS[sIdx % SERIES_COLORS.length];
-                          return (
-                            <rect
-                              key={sIdx}
-                              x={x}
-                              y={168 - h}
-                              width={Math.max(4, barW - 2)}
-                              height={Math.max(2, h)}
-                              rx={3}
-                              fill={color}
-                              opacity={isCurrent ? 1 : 0.78}
-                            />
-                          );
-                        })}
-                        <text
-                          x={centerX}
-                          y={186}
-                          textAnchor="middle"
-                          className={`text-[10px] font-mono ${isCurrent ? 'fill-blue-700 font-bold' : 'fill-slate-500'}`}
-                        >
-                          {pt.x}
-                        </text>
-                      </g>
-                    );
-                  })
-                ) : (
-                  <>
-                    {block.chartSeries.map((s, sIdx) => {
-                      const color = s.color || SERIES_COLORS[sIdx % SERIES_COLORS.length];
-                      const pts = chartData.map((pt, i) => {
-                        const x = 56 + (i / Math.max(1, chartData.length - 1)) * 436;
-                        const norm = (pt.values[sIdx] - minY) / Math.max(1e-6, maxY - minY);
-                        const y = 168 - norm * 150;
-                        return { x, y, rawX: pt.x, rawY: pt.values[sIdx] };
-                      });
-                      const pathD = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-                      return (
-                        <g key={s.label}>
-                          <path d={pathD} fill="none" stroke={color} strokeWidth={2.5} strokeLinecap="round" />
-                          {pts.map((p) => {
-                            const isCurrent =
-                              sweepParam &&
-                              Math.abs(p.rawX - currentSweepValue) <=
-                                Math.max(sweepParam.step * 0.6, (sweepParam.max - sweepParam.min) / 16);
-                            return (
-                              <circle
-                                key={p.rawX}
-                                cx={p.x}
-                                cy={p.y}
-                                r={isCurrent ? 5.5 : 3.2}
-                                fill={isCurrent ? '#FFFFFF' : color}
-                                stroke={color}
-                                strokeWidth={isCurrent ? 2.8 : 1.5}
-                              />
-                            );
-                          })}
-                        </g>
-                      );
-                    })}
-                    {chartData.map((pt, i) => {
-                      const x = 56 + (i / Math.max(1, chartData.length - 1)) * 436;
-                      return (
-                        <text key={pt.x} x={x} y={186} textAnchor="middle" className="fill-slate-500 text-[10px] font-mono">
-                          {pt.x}
-                        </text>
-                      );
-                    })}
-                  </>
-                )}
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+
+                {chartData.map((pt, i) => (
+                  <text
+                    key={i}
+                    x={xOf(i)}
+                    y={H - 10}
+                    textAnchor="middle"
+                    fontSize="11"
+                    fill="var(--ink-subtle)"
+                    className="tabular-nums"
+                  >
+                    {pt.x}
+                  </text>
+                ))}
               </svg>
             </div>
           </div>
         </div>
 
-        {/* Bottom insight */}
-        <div className="flex items-start gap-2.5 rounded-xl bg-slate-900 text-slate-100 px-4 py-3 text-xs leading-relaxed">
-          <Sparkles className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <div>
-            <span className="font-semibold text-white">核心实验洞察：</span>
-            {block.takeaway}
+        {block.takeaway && (
+          <div
+            style={{
+              backgroundColor: 'var(--bg-recessed)',
+              color: 'var(--ink-body)',
+            }}
+            className="rounded-2xl px-4 py-3 text-sm leading-relaxed flex items-start gap-2.5"
+          >
+            <Sparkles
+              className="w-4 h-4 shrink-0 mt-0.5"
+              style={{ color: 'var(--theme-primary)' }}
+            />
+            <span>{block.takeaway}</span>
           </div>
-        </div>
+        )}
       </div>
-    </section>
+    </LuminousStage>
   );
 }

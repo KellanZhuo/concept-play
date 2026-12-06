@@ -1,10 +1,106 @@
 /**
- * ConceptPlay Interactive Explainer DSL (Domain-Specific Language)
+ * ConceptPlay 2.0 Interactive Explainer DSL (Domain-Specific Language)
  *
- * Instead of letting LLMs emit brittle, unconstrained HTML/JS that often breaks or renders blank,
- * ConceptPlay compiles unstructured technical articles into a strongly-typed, deterministically
- * validated Interactive Document AST with 5 rich interactive primitives + a safe math evaluator.
+ * Scheme C Fusion Architecture:
+ *   - Calm editorial narrative lead-ins + bidirectional source grounding (`sourcePassages` & `sourceAnchorIds`)
+ *   - Bespoke Fixed-Stage (`840x460`) Interactive Micro-Sandboxes (`bespoke_sandbox`) with pure `renderConceptStage(params, t)`
+ *   - Deterministic safe arithmetic evaluator (zero eval/Function) + honest epistemic stamps (`exact_formula` | `empirical_fit` | `conceptual_model`)
+ *   - Content-adaptive low-saturation OKLCH theme worlds (`sage-pine` | `ochre-sandstone` | `slate-indigo` | `terracotta-copper`)
  */
+
+export type ThemeWorld =
+  | 'sage-pine'
+  | 'ochre-sandstone'
+  | 'slate-indigo'
+  | 'terracotta-copper';
+
+export type EpistemicMode =
+  | 'exact_formula'
+  | 'empirical_fit'
+  | 'conceptual_model';
+
+export type SourcePassage = {
+  id: string; // e.g. "p1", "p2"
+  label: string; // e.g. "§1 · 低秩分解核心公式"
+  excerpt: string;
+  highlightQuote?: string;
+};
+
+export type ThemeTokenPalette = {
+  bgCanvas: string;
+  bgSurfaceSoft: string;
+  bgRecessed: string;
+  inkPrimary: string;
+  inkBody: string;
+  inkMuted: string;
+  borderHairline: string;
+  themePrimary: string;
+  themeSecondary: string;
+  themeWash: string;
+  themeGlow: string;
+};
+
+export const THEME_TOKEN_MAP: Record<ThemeWorld, ThemeTokenPalette> = {
+  'sage-pine': {
+    bgCanvas: '#faf9f5',
+    bgSurfaceSoft: '#f5f0e8',
+    bgRecessed: '#efe9de',
+    inkPrimary: '#141413',
+    inkBody: '#3d3d3a',
+    inkMuted: '#6c6a64',
+    borderHairline: 'rgba(20, 20, 19, 0.08)',
+    themePrimary: '#2f6f62',
+    themeSecondary: '#568265',
+    themeWash: '#eaf3f0',
+    themeGlow: 'rgba(68, 148, 130, 0.22)',
+  },
+  'ochre-sandstone': {
+    bgCanvas: '#faf9f5',
+    bgSurfaceSoft: '#f5f0e8',
+    bgRecessed: '#efe9de',
+    inkPrimary: '#141413',
+    inkBody: '#3d3d3a',
+    inkMuted: '#6c6a64',
+    borderHairline: 'rgba(20, 20, 19, 0.08)',
+    themePrimary: '#9c6328',
+    themeSecondary: '#a98038',
+    themeWash: '#f7efe4',
+    themeGlow: 'rgba(196, 132, 58, 0.22)',
+  },
+  'slate-indigo': {
+    bgCanvas: '#faf9f5',
+    bgSurfaceSoft: '#f5f0e8',
+    bgRecessed: '#efe9de',
+    inkPrimary: '#141413',
+    inkBody: '#3d3d3a',
+    inkMuted: '#6c6a64',
+    borderHairline: 'rgba(20, 20, 19, 0.08)',
+    themePrimary: '#435a84',
+    themeSecondary: '#58758e',
+    themeWash: '#edf1f7',
+    themeGlow: 'rgba(82, 114, 172, 0.20)',
+  },
+  'terracotta-copper': {
+    bgCanvas: '#faf9f5',
+    bgSurfaceSoft: '#f5f0e8',
+    bgRecessed: '#efe9de',
+    inkPrimary: '#141413',
+    inkBody: '#3d3d3a',
+    inkMuted: '#6c6a64',
+    borderHairline: 'rgba(20, 20, 19, 0.08)',
+    themePrimary: '#a4523b',
+    themeSecondary: '#ad714b',
+    themeWash: '#f8eeea',
+    themeGlow: 'rgba(192, 98, 70, 0.22)',
+  },
+};
+
+export type BlockProvenanceMeta = {
+  narrativeLead?: string;
+  epistemicMode?: EpistemicMode;
+  epistemicNote?: string;
+  sourceAnchorIds?: string[];
+};
 
 export type SimulatorParam = {
   id: string;
@@ -21,7 +117,7 @@ export type SimulatorOutput = {
   id: string;
   label: string;
   unit?: string;
-  formula: string; // Safe arithmetic expression referencing param IDs, e.g. "round((1 - (202 * r) / 4810) * 100, 1)"
+  formula: string;
   precision?: number;
   highlight?: boolean;
   interpretation?: string;
@@ -29,11 +125,25 @@ export type SimulatorOutput = {
 
 export type SimulatorChartSeries = {
   label: string;
-  formula: string; // Evaluated across sweep points of sweepParamId
+  formula: string;
   color?: string;
 };
 
-export type SimulatorBlockData = {
+export type BespokeSandboxBlockData = BlockProvenanceMeta & {
+  id: string;
+  type: 'bespoke_sandbox';
+  title: string;
+  subtitle: string;
+  intuition?: string;
+  epistemicMode: EpistemicMode;
+  params: SimulatorParam[];
+  outputs?: SimulatorOutput[];
+  /** Self-contained 840x460 SVG/Canvas markup + script defining window.renderConceptStage(params, t) */
+  sandboxHtml: string;
+  takeaway: string;
+};
+
+export type SimulatorBlockData = BlockProvenanceMeta & {
   id: string;
   type: 'simulator';
   title: string;
@@ -57,9 +167,10 @@ export type FlowStep = {
   inputExample?: string;
   outputExample?: string;
   metricTag?: string;
+  sourceAnchorId?: string;
 };
 
-export type StepFlowBlockData = {
+export type StepFlowBlockData = BlockProvenanceMeta & {
   id: string;
   type: 'step_flow';
   title: string;
@@ -77,15 +188,17 @@ export type CompareOption = {
   name: string;
   tagline: string;
   recommended?: boolean;
-  scores: Record<string, number>; // 1..5 score per dimension key
-  notes: Record<string, string>;  // concise evidence per dimension key
+  scores?: Record<string, number>; // 1..5 score when factualOnly is false
+  notes: Record<string, string>; // concise evidence per dimension key
 };
 
-export type CompareMatrixBlockData = {
+export type CompareMatrixBlockData = BlockProvenanceMeta & {
   id: string;
   type: 'compare_matrix';
   title: string;
   subtitle: string;
+  /** When true, renders factual qualitative comparison without fabricated 1-5 star ratings */
+  factualOnly?: boolean;
   dimensions: CompareDimension[];
   options: CompareOption[];
 };
@@ -98,9 +211,10 @@ export type DeepDiveCard = {
   deepExplanation: string;
   formulaOrCode?: string;
   sourceQuote?: string;
+  sourceAnchorId?: string;
 };
 
-export type DeepDiveCardsBlockData = {
+export type DeepDiveCardsBlockData = BlockProvenanceMeta & {
   id: string;
   type: 'deep_dive_cards';
   title: string;
@@ -114,9 +228,10 @@ export type QuizQuestion = {
   choices: string[];
   correctIndex: number;
   explanation: string;
+  sourceAnchorId?: string;
 };
 
-export type QuizBlockData = {
+export type QuizBlockData = BlockProvenanceMeta & {
   id: string;
   type: 'quiz';
   title: string;
@@ -125,6 +240,7 @@ export type QuizBlockData = {
 };
 
 export type InteractiveBlock =
+  | BespokeSandboxBlockData
   | SimulatorBlockData
   | StepFlowBlockData
   | CompareMatrixBlockData
@@ -132,7 +248,7 @@ export type InteractiveBlock =
   | QuizBlockData;
 
 export type CompilerTraceStage = {
-  stage: 'planner' | 'compiler' | 'validator' | 'autofix';
+  stage: 'planner' | 'compiler' | 'validator' | 'probe' | 'autofix';
   status: 'passed' | 'repaired' | 'skipped';
   durationMs: number;
   detail: string;
@@ -144,9 +260,11 @@ export type InteractiveExplainerDoc = {
   title: string;
   subtitle: string;
   category: string;
+  themeWorld?: ThemeWorld;
   readingMinutes: number;
   tldr: string[];
   sourceSummary: string;
+  sourcePassages?: SourcePassage[];
   blocks: InteractiveBlock[];
   compilerTrace: {
     model: string;
@@ -156,6 +274,42 @@ export type InteractiveExplainerDoc = {
     stages: CompilerTraceStage[];
   };
 };
+
+export function resolveDocTheme(doc: Pick<InteractiveExplainerDoc, 'themeWorld' | 'category'>): ThemeWorld {
+  if (doc.themeWorld && doc.themeWorld in THEME_TOKEN_MAP) {
+    return doc.themeWorld;
+  }
+  const cat = (doc.category || '').toLowerCase();
+  if (cat.includes('推荐') || cat.includes('产品') || cat.includes('策略') || cat.includes('经济')) {
+    return 'ochre-sandstone';
+  }
+  if (cat.includes('评测') || cat.includes('eval') || cat.includes('信号') || cat.includes('硬件')) {
+    return 'terracotta-copper';
+  }
+  if (cat.includes('架构') || cat.includes('agent') || cat.includes('系统') || cat.includes('工程')) {
+    return 'slate-indigo';
+  }
+  return 'sage-pine';
+}
+
+export function deriveSourcePassagesFromText(rawText: string): SourcePassage[] {
+  const chunks = rawText
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length >= 16);
+
+  if (chunks.length === 0) {
+    return rawText.trim()
+      ? [{ id: 'p1', label: '§1 · 原文核心摘录', excerpt: rawText.trim().slice(0, 400) }]
+      : [];
+  }
+
+  return chunks.slice(0, 6).map((excerpt, idx) => ({
+    id: `p${idx + 1}`,
+    label: `§${idx + 1} · 原文段落 ${idx + 1}`,
+    excerpt,
+  }));
+}
 
 // ============================================================================
 // Safe Deterministic Arithmetic Formula Evaluator (No eval / Function!)
@@ -374,6 +528,14 @@ export type ValidationResult = {
   errors: string[];
 };
 
+const VALID_EPISTEMIC_MODES: EpistemicMode[] = [
+  'exact_formula',
+  'empirical_fit',
+  'conceptual_model',
+];
+
+const BANNED_SANDBOX_COLORS = ['#2563eb', '#0f172a', '#ff0000', '#00ff00', '#0000ff'];
+
 export function validateExplainerDoc(doc: unknown): ValidationResult {
   const errors: string[] = [];
   if (!doc || typeof doc !== 'object') {
@@ -391,6 +553,10 @@ export function validateExplainerDoc(doc: unknown): ValidationResult {
     return { valid: false, errors };
   }
 
+  const passageIds = new Set(
+    Array.isArray(d.sourcePassages) ? d.sourcePassages.map((p) => p.id) : [],
+  );
+
   let hasInteractiveWidget = false;
 
   d.blocks.forEach((block, idx) => {
@@ -400,7 +566,77 @@ export function validateExplainerDoc(doc: unknown): ValidationResult {
       return;
     }
 
+    if (
+      passageIds.size > 0 &&
+      Array.isArray(block.sourceAnchorIds) &&
+      block.sourceAnchorIds.length > 0
+    ) {
+      for (const aid of block.sourceAnchorIds) {
+        if (!passageIds.has(aid)) {
+          errors.push(
+            `${prefix}: sourceAnchorId "${aid}" not found in document sourcePassages (${Array.from(passageIds).join(', ')}).`,
+          );
+        }
+      }
+    }
+
     switch (block.type) {
+      case 'bespoke_sandbox': {
+        hasInteractiveWidget = true;
+        if (!VALID_EPISTEMIC_MODES.includes(block.epistemicMode)) {
+          errors.push(
+            `${prefix}: bespoke_sandbox requires valid epistemicMode (${VALID_EPISTEMIC_MODES.join(' | ')}).`,
+          );
+        }
+        if (!Array.isArray(block.params) || block.params.length === 0) {
+          errors.push(`${prefix}: bespoke_sandbox requires at least 1 parameter control.`);
+        } else {
+          const env: Record<string, number> = {};
+          for (const p of block.params) {
+            if (!p.id || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(p.id)) {
+              errors.push(`${prefix}: invalid param id "${p.id}". Must be a valid identifier.`);
+            }
+            if (typeof p.min !== 'number' || typeof p.max !== 'number' || p.min >= p.max) {
+              errors.push(`${prefix}: param "${p.id}" must have numeric min < max.`);
+            }
+            if (typeof p.step !== 'number' || p.step <= 0) {
+              errors.push(`${prefix}: param "${p.id}" must have step > 0.`);
+            }
+            env[p.id] = typeof p.defaultValue === 'number' ? p.defaultValue : p.min;
+          }
+          if (Array.isArray(block.outputs)) {
+            for (const out of block.outputs) {
+              try {
+                evaluateSafeFormula(out.formula, env);
+              } catch (e) {
+                errors.push(`${prefix} output "${out.id}": ${(e as Error).message}`);
+              }
+            }
+          }
+        }
+
+        const html = (block.sandboxHtml || '').trim();
+        const lowerHtml = html.toLowerCase();
+        if (html.length < 120) {
+          errors.push(`${prefix}: sandboxHtml is too short (must be >= 120 chars with an 840x460 visual).`);
+        }
+        if (!lowerHtml.includes('<svg') && !lowerHtml.includes('<canvas')) {
+          errors.push(`${prefix}: sandboxHtml must contain an <svg> or <canvas> visual stage.`);
+        }
+        if (!html.includes('renderConceptStage')) {
+          errors.push(`${prefix}: sandboxHtml must define window.renderConceptStage(params, t).`);
+        }
+        if (/Math\.random\s*\(/.test(html)) {
+          errors.push(`${prefix}: sandboxHtml must be deterministic — Math.random() is forbidden inside render loops.`);
+        }
+        for (const banned of BANNED_SANDBOX_COLORS) {
+          if (lowerHtml.includes(banned)) {
+            errors.push(`${prefix}: sandboxHtml contains banned hardcoded color "${banned}". Use var(--theme-*) tokens.`);
+          }
+        }
+        break;
+      }
+
       case 'simulator': {
         hasInteractiveWidget = true;
         if (!Array.isArray(block.params) || block.params.length === 0) {
@@ -477,9 +713,15 @@ export function validateExplainerDoc(doc: unknown): ValidationResult {
         const dimKeys = block.dimensions.map((dm) => dm.key);
         for (const opt of block.options) {
           for (const k of dimKeys) {
-            const sc = opt.scores?.[k];
-            if (typeof sc !== 'number' || sc < 1 || sc > 5) {
-              errors.push(`${prefix}: option "${opt.name}" missing valid score (1..5) for dimension "${k}".`);
+            if (block.factualOnly) {
+              if (!opt.notes?.[k]?.trim()) {
+                errors.push(`${prefix}: factualOnly option "${opt.name}" missing evidence note for dimension "${k}".`);
+              }
+            } else {
+              const sc = opt.scores?.[k];
+              if (typeof sc !== 'number' || sc < 1 || sc > 5) {
+                errors.push(`${prefix}: option "${opt.name}" missing valid score (1..5) for dimension "${k}".`);
+              }
             }
           }
         }
@@ -515,7 +757,7 @@ export function validateExplainerDoc(doc: unknown): ValidationResult {
   });
 
   if (!hasInteractiveWidget) {
-    errors.push('Document must include at least one interactive block (simulator, step_flow, compare_matrix, or quiz).');
+    errors.push('Document must include at least one interactive block (bespoke_sandbox, simulator, step_flow, compare_matrix, or quiz).');
   }
 
   return { valid: errors.length === 0, errors };
