@@ -37,7 +37,7 @@ BANNED_SANDBOX_COLORS = ("#2563eb", "#0f172a", "#ff0000", "#00ff00", "#0000ff")
 
 def eval_safe_formula(expr: str, env: Dict[str, float]) -> float:
     """Safely evaluate a ConceptPlay arithmetic expression via Python's AST (no eval!)."""
-    py_expr = expr.replace("^", "**")
+    py_expr = re.sub(r"\bMath\.", "", expr).replace("^", "**")
     try:
         tree = ast.parse(py_expr, mode="eval")
     except SyntaxError as exc:

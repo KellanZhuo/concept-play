@@ -145,7 +145,7 @@ export function buildSandboxSrcDoc(
           }
         }
         if (${probeMode ? 'true' : 'false'}) {
-          var hasVisual = Boolean(document.querySelector('svg *, canvas'));
+          var hasVisual = Boolean(document.querySelector('#cp-stage-root svg *, #cp-stage-root canvas'));
           post({ type: 'CP_PROBE_RESULT', ok: !reportedError && hasVisual, error: hasVisual ? null : 'Sandbox rendered empty stage.' });
           return;
         }

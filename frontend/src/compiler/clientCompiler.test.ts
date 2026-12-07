@@ -324,4 +324,100 @@ describe('Gemini 4 Dual-Track compiler, ranking & 2.0 sandbox resilience', () =>
     // Also verifies "§1" was auto-normalized to "p1"
     expect(doc.blocks[0].sourceAnchorIds).toEqual(['p1']);
   }, 10000);
+
+  it('normalizes Math.* formula prefixes, nested §-anchors, and alias fields on deep_dive_cards & quiz', async () => {
+    const rawDocWithAliases = {
+      id: 'alias-normalization-doc',
+      title: '别名自愈与 Math 前缀测试',
+      subtitle: '验证 downstream schema 防呆',
+      category: '算法机制',
+      themeWorld: 'sage-pine',
+      readingMinutes: 3,
+      tldr: ['要点1', '要点2'],
+      sourceSummary: '测试源文',
+      sourcePassages: [{ id: 'p1', label: '§1', excerpt: '温度采样核心段落。' }],
+      blocks: [
+        {
+          type: 'bespoke_sandbox',
+          title: '温度采样实验',
+          subtitle: '验证 Math.exp 与 Math.round',
+          epistemicMode: 'exact_formula',
+          sourceAnchorIds: ['§1'],
+          params: [{ id: 'temp', label: '温度', min: 0.1, max: 2, step: 0.1, defaultValue: 1 }],
+          outputs: [
+            { id: 'o1', label: '缩放指数', formula: 'Math.round(Math.exp(1 / temp), 2)', precision: 2 },
+          ],
+          sandboxHtml: SAMPLE_SANDBOX_HTML,
+          takeaway: 'Math 前缀已自动剥离。',
+        },
+        {
+          type: 'deep_dive_cards',
+          title: '关键边界深挖',
+          subtitle: '别名字段自愈',
+          cards: [
+            { title: '低温坍缩', summary: '逼近贪心解码', detail: 'T 趋近 0 时概率集中于最大 logit。', sourceAnchorId: '§1' },
+            { title: '高温发散', summary: '分布拉平', detail: 'T > 1 时长尾词被采样的概率上升。', sourceAnchorId: 'passage-1' },
+          ],
+        },
+        {
+          type: 'quiz',
+          title: '机制快检',
+          subtitle: '别名字段自愈',
+          questions: [
+            {
+              prompt: '当 T 趋近于 0 时，采样趋向于？',
+              options: ['随机采样', '贪心解码'],
+              correctIndex: 1,
+              explanation: '低温放大 logit 差异，最大概率项逼近 1。',
+              sourceAnchorId: '§1',
+            },
+          ],
+        },
+      ],
+    };
+
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: { parts: [{ text: JSON.stringify(rawDocWithAliases) }] },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const doc = await compileArticleToInteractiveDoc(
+      '这是一段超过六十个字符的大模型温度采样与核采样原理测试文章，用于验证 Math.* 公式前缀与 deep_dive_cards/quiz 别名字段自愈。',
+      {
+        provider: 'gemini',
+        apiKey: 'AIzaSyTestKey12345678901234567890',
+        model: 'gemini-4-hydrogen',
+        thinkingLevel: 'HIGH',
+      },
+    );
+
+    const cardsBlock = doc.blocks[1];
+    const quizBlock = doc.blocks[2];
+    expect(cardsBlock.id).toBe('block-2');
+    expect(cardsBlock.type).toBe('deep_dive_cards');
+    if (cardsBlock.type === 'deep_dive_cards') {
+      expect(cardsBlock.cards[0].id).toBe('c1');
+      expect(cardsBlock.cards[0].oneLiner).toBe('逼近贪心解码');
+      expect(cardsBlock.cards[0].deepExplanation).toContain('概率集中');
+      expect(cardsBlock.cards[0].sourceAnchorId).toBe('p1');
+      expect(cardsBlock.cards[1].sourceAnchorId).toBe('p1');
+    }
+    expect(quizBlock.type).toBe('quiz');
+    if (quizBlock.type === 'quiz') {
+      expect(quizBlock.questions[0].id).toBe('q1');
+      expect(quizBlock.questions[0].question).toContain('T 趋近于 0');
+      expect(quizBlock.questions[0].choices).toEqual(['随机采样', '贪心解码']);
+      expect(quizBlock.questions[0].sourceAnchorId).toBe('p1');
+    }
+  });
 });

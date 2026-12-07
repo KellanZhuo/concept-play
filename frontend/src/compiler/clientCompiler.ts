@@ -283,7 +283,7 @@ Transform the user's raw technical/product/research text into a high-craft, sour
     // MUST include 3 blocks total:
     // 1) A primary "bespoke_sandbox" block (custom 840x460 animated SVG/Canvas mechanism visualization!)
     // 2) A "step_flow" block OR "compare_matrix" block (use factualOnly: true unless source has genuine numeric scores!)
-    // 3) A "quiz" block OR "deep_dive_cards" block
+    // 3) A "quiz" block OR "deep_dive_cards" block (or whichever of "compare_matrix" / "step_flow" was not used in block 2)
     {
       "id": "sandbox-1",
       "type": "bespoke_sandbox",
@@ -298,7 +298,7 @@ Transform the user's raw technical/product/research text into a high-craft, sour
         { "id": "param_a", "label": "中文参数名", "unit": "单位", "min": 1, "max": 10, "step": 1, "defaultValue": 4, "description": "简短物理含义" }
       ],
       "outputs": [
-        // Optional 2 KPI readouts (ONLY include when genuine quantitative formula exists! Formula may ONLY use numbers, +, -, *, /, ^, (), param IDs, min, max, abs, round, sqrt, log, exp, clamp, pow, ifelse)
+        // Optional 2 KPI readouts (ONLY include when genuine quantitative formula exists! Formula may ONLY use numbers, +, -, *, /, ^, (), >, <, >=, <=, ==, !=, param IDs, PI, E, min, max, abs, round, sqrt, log, ln, exp, sin, cos, floor, ceil, clamp, pow, ifelse — do NOT prefix with Math.)
         { "id": "out_1", "label": "关键指标", "unit": "%", "formula": "round(param_a * 10, 1)", "precision": 1, "highlight": true, "interpretation": "一句话解读" }
       ],
       "sandboxHtml": "<svg id='stage' viewBox='0 0 840 460' preserveAspectRatio='xMidYMid meet'>...</svg><script>window.renderConceptStage = function(params, t) { /* Pure deterministic update from (params, t) using var(--theme-primary), var(--theme-secondary), var(--theme-wash), var(--ink-primary), var(--ink-muted), url(#cp-soft-glow). NO Math.random(), NO #2563EB/#0F172A! Keep all elements inside x:28..812, y:28..432, font-size >= 12.5px, direct inline labels. */ };</script>",
@@ -331,6 +331,19 @@ Transform the user's raw technical/product/research text into a high-craft, sour
         { "id": "opt2", "name": "方案B", "tagline": "定位", "notes": { "d1": "基于原文的事实说明", "d2": "局限与代价" } }
       ]
     }
+    // Optional Block #3 schemas (use exact field names when choosing "deep_dive_cards" or "quiz"):
+    // "deep_dive_cards": {
+    //   "id": "cards-1", "type": "deep_dive_cards", "title": "关键边界与机制深挖", "subtitle": "展开查看底层原理与原文依据", "sourceAnchorIds": ["p3"],
+    //   "cards": [
+    //     { "id": "c1", "tag": "边界条件", "title": "卡片标题", "oneLiner": "一句话核心结论", "deepExplanation": "展开后的机制深挖说明", "formulaOrCode": "可选公式或伪代码", "sourceQuote": "可选原文依据", "sourceAnchorId": "p3" }
+    //   ] // at least 2 cards
+    // }
+    // "quiz": {
+    //   "id": "quiz-1", "type": "quiz", "title": "核心机制快检", "subtitle": "检验对反直觉机制的直觉把握", "sourceAnchorIds": ["p3"],
+    //   "questions": [
+    //     { "id": "q1", "question": "理解检验问题？", "choices": ["选项A", "选项B", "选项C", "选项D"], "correctIndex": 1, "explanation": "为什么选B的机制解析", "sourceAnchorId": "p3" }
+    //   ] // at least 1-2 questions
+    // }
   ]
 }
 
@@ -564,19 +577,63 @@ function hydrateSourcePassages(doc: InteractiveExplainerDoc, sourceText: string)
     doc.sourcePassages = deriveSourcePassagesFromText(sourceText);
   }
   const passageIds = new Set(doc.sourcePassages.map((p) => p.id));
-  if (Array.isArray(doc.blocks) && passageIds.size > 0) {
-    for (const block of doc.blocks) {
-      if (Array.isArray(block.sourceAnchorIds)) {
+
+  const normalizeAnchorId = (rawId?: string): string | undefined => {
+    if (!rawId || passageIds.size === 0) return undefined;
+    if (passageIds.has(rawId)) return rawId;
+    const digits = rawId.replace(/[^0-9]/g, '');
+    if (digits && passageIds.has(`p${digits}`)) return `p${digits}`;
+    return undefined;
+  };
+
+  if (Array.isArray(doc.blocks)) {
+    doc.blocks.forEach((block, bIdx) => {
+      if (!block || typeof block !== 'object') return;
+      block.id = block.id || `block-${bIdx + 1}`;
+      if (Array.isArray(block.sourceAnchorIds) && passageIds.size > 0) {
         block.sourceAnchorIds = block.sourceAnchorIds
-          .map((rawId) => {
-            if (passageIds.has(rawId)) return rawId;
-            const digits = rawId.replace(/[^0-9]/g, '');
-            if (digits && passageIds.has(`p${digits}`)) return `p${digits}`;
-            return rawId;
-          })
-          .filter((id) => passageIds.has(id));
+          .map((rawId) => normalizeAnchorId(rawId))
+          .filter((id): id is string => Boolean(id));
       }
-    }
+
+      if (block.type === 'step_flow' && Array.isArray(block.steps)) {
+        block.steps.forEach((s, i) => {
+          s.id = s.id || `s${i + 1}`;
+          if (s.sourceAnchorId) s.sourceAnchorId = normalizeAnchorId(s.sourceAnchorId);
+        });
+      } else if (block.type === 'compare_matrix' && Array.isArray(block.options)) {
+        block.options.forEach((o, i) => {
+          o.id = o.id || `opt${i + 1}`;
+        });
+      } else if (block.type === 'deep_dive_cards' && Array.isArray(block.cards)) {
+        block.cards.forEach((c, i) => {
+          const raw = c as unknown as Record<string, unknown>;
+          c.id = c.id || `c${i + 1}`;
+          c.tag = c.tag || `要点 ${i + 1}`;
+          if (!c.oneLiner?.trim()) {
+            const alias = raw.summary ?? raw.subtitle;
+            if (typeof alias === 'string' && alias.trim()) c.oneLiner = alias.trim();
+          }
+          if (!c.deepExplanation?.trim()) {
+            const alias = raw.detail ?? raw.explanation ?? raw.content;
+            if (typeof alias === 'string' && alias.trim()) c.deepExplanation = alias.trim();
+          }
+          if (c.sourceAnchorId) c.sourceAnchorId = normalizeAnchorId(c.sourceAnchorId);
+        });
+      } else if (block.type === 'quiz' && Array.isArray(block.questions)) {
+        block.questions.forEach((q, i) => {
+          const raw = q as unknown as Record<string, unknown>;
+          q.id = q.id || `q${i + 1}`;
+          if (!q.question?.trim() && typeof raw.prompt === 'string' && raw.prompt.trim()) {
+            q.question = raw.prompt.trim();
+          }
+          if ((!Array.isArray(q.choices) || q.choices.length === 0) && Array.isArray(raw.options)) {
+            q.choices = raw.options.map((v) => String(v));
+          }
+          if (q.sourceAnchorId) q.sourceAnchorId = normalizeAnchorId(q.sourceAnchorId);
+        });
+      }
+    });
   }
   doc.themeWorld = resolveDocTheme(doc);
   return doc;

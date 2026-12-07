@@ -400,7 +400,8 @@ function tokenizeFormula(expr: string): Token[] {
 }
 
 export function evaluateSafeFormula(expr: string, vars: Record<string, number>): number {
-  const tokens = tokenizeFormula(expr);
+  const cleanedExpr = expr.replace(/\bMath\./g, '');
+  const tokens = tokenizeFormula(cleanedExpr);
   let pos = 0;
 
   const peek = () => tokens[pos];
@@ -737,6 +738,14 @@ export function validateExplainerDoc(doc: unknown): ValidationResult {
       case 'deep_dive_cards': {
         if (!Array.isArray(block.cards) || block.cards.length < 2) {
           errors.push(`${prefix}: deep_dive_cards requires at least 2 cards.`);
+        } else {
+          block.cards.forEach((c, cIdx) => {
+            if (!c.title?.trim() || !c.oneLiner?.trim() || !c.deepExplanation?.trim()) {
+              errors.push(
+                `${prefix}.cards[${cIdx}]: title, oneLiner, and deepExplanation are required.`,
+              );
+            }
+          });
         }
         break;
       }
@@ -747,6 +756,12 @@ export function validateExplainerDoc(doc: unknown): ValidationResult {
           errors.push(`${prefix}: quiz requires at least 1 question.`);
         } else {
           block.questions.forEach((q, qIdx) => {
+            if (!q.question?.trim()) {
+              errors.push(`${prefix}.questions[${qIdx}]: question text is required.`);
+            }
+            if (!q.explanation?.trim()) {
+              errors.push(`${prefix}.questions[${qIdx}]: explanation is required.`);
+            }
             if (!Array.isArray(q.choices) || q.choices.length < 2) {
               errors.push(`${prefix}.questions[${qIdx}]: must have at least 2 choices.`);
             } else if (q.correctIndex < 0 || q.correctIndex >= q.choices.length) {

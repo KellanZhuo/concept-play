@@ -102,7 +102,7 @@ export function exportStandaloneHtml(doc: InteractiveExplainerDoc): void {
       ifelse: (c, a, b) => (c > 0 ? a : b)
     };
     function evalFormula(expr, vars) {
-      const jsExpr = expr.replace(/\\^/g, '**');
+      const jsExpr = expr.replace(/\\bMath\\./g, '').replace(/\\^/g, '**');
       const keys = [...Object.keys(FUNCS), ...Object.keys(vars)];
       const vals = [...Object.values(FUNCS), ...Object.values(vars)];
       return Function(...keys, 'return (' + jsExpr + ');')(...vals);

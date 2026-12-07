@@ -611,7 +611,7 @@ export function CompileModal({
                         checked={autoFallback}
                         onChange={(e) => setAutoFallback(e.target.checked)}
                       />
-                      遇 429 自动降级至免费 4 代模型
+                      遇 503 拥塞 / 429 限流自动退避重试与降级
                     </label>
                   </div>
                 )}
