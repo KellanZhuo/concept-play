@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="540" viewBox="0 0 1200 540" role="img" aria-label="ConceptPlay 2.0 Dual-Track Architecture & Verification Pipeline">
+  <defs>
+    <linearGradient id="arch-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FAF9F5" />
+      <stop offset="100%" stop-color="#F4EFE6" />
+    </linearGradient>
+    <filter id="soft-drop" x="-5%" y="-5%" width="110%" height="114%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#2B2118" flood-opacity="0.06" />
+    </filter>
+    <marker id="arrow-sage" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2F6F62" />
+    </marker>
+    <marker id="arrow-ochre" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#9C6328" />
+    </marker>
+    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#435A84" />
+    </marker>
+    <marker id="arrow-terra" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#A4523B" />
+    </marker>
+  </defs>
+
+  <!-- Outer Rounded Warm Ivory Canvas -->
+  <rect x="4" y="4" width="1192" height="532" rx="24" fill="url(#arch-bg)" stroke="#DDD5C8" stroke-width="1.5" />
+
+  <!-- Header -->
+  <text x="36" y="44" font-family="Georgia, 'Noto Serif SC', serif" font-size="22" font-weight="700" fill="#141413">ConceptPlay 2.0 · Full-Path Architecture &amp; Dual-Verification Engine</text>
+  <text x="36" y="66" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" fill="#6C6A64">全链路系统架构：双轨第 4 代算力路径 × 确定性 AST/离屏渲染双层自愈校验 × 四大交互与离线交付体验</text>
+  <line x1="36" y1="80" x2="1164" y2="80" stroke="#E3DBD0" stroke-width="1" />
+
+  <!-- Column Headers -->
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11" font-weight="700">
+    <rect x="36" y="94" width="190" height="24" rx="12" fill="#EFE9DE" />
+    <text x="131" y="110" text-anchor="middle" fill="#3D3D3A">1 · INPUT · 源材料输入</text>
+
+    <rect x="256" y="94" width="290" height="24" rx="12" fill="#EAF3F0" />
+    <text x="401" y="110" text-anchor="middle" fill="#2F6F62">2 · DUAL-TRACK COMPUTE · 双轨算力</text>
+
+    <rect x="576" y="94" width="296" height="24" rx="12" fill="#F8EEEA" />
+    <text x="724" y="110" text-anchor="middle" fill="#A4523B">3 · DUAL VERIFICATION · 双层自愈</text>
+
+    <rect x="902" y="94" width="262" height="24" rx="12" fill="#EDF1F7" />
+    <text x="1033" y="110" text-anchor="middle" fill="#435A84">4 · DELIVERY · 四大交互交付</text>
+  </g>
+
+  <!-- COLUMN 1: INPUT (x: 36..226) -->
+  <g filter="url(#soft-drop)">
+    <rect x="36" y="136" width="190" height="176" rx="16" fill="#FAF9F5" stroke="#D8CFC1" stroke-width="1.2" />
+    <text x="52" y="164" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700" fill="#141413">高密度技术/产品源文</text>
+    <text x="52" y="182" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#6C6A64">Papers · Specs · PRDs</text>
+    <line x1="52" y1="194" x2="210" y2="194" stroke="#EAE2D6" />
+    <text x="52" y="216" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" fill="#3D3D3A">• 论文摘要与数学公式</text>
+    <text x="52" y="238" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" fill="#3D3D3A">• 系统架构 / 推荐策略</text>
+    <text x="52" y="260" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" fill="#3D3D3A">• 评测报告与产品方案</text>
+    <rect x="52" y="274" width="158" height="24" rx="8" fill="#F5F0E8" />
+    <text x="131" y="290" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="10.5" fill="#6C6A64">§1–§5 Verbatim Passages</text>
+
+    <!-- Externalized Aesthetic Skill Box -->
+    <rect x="36" y="334" width="190" height="162" rx="16" fill="#181715" stroke="#2F2D2A" stroke-width="1.2" />
+    <text x="52" y="362" font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700" fill="#82C4B4">DESIGN SKILL CONTRACT</text>
+    <text x="52" y="384" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#FAF9F5">外置审美与动效规范</text>
+    <text x="52" y="405" font-family="ui-monospace, Consolas, monospace" font-size="10" fill="#B9B2A6">.agents/skills/</text>
+    <text x="52" y="421" font-family="ui-monospace, Consolas, monospace" font-size="10" fill="#B9B2A6">conceptplay-aesthetic</text>
+    <text x="52" y="446" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#D5CEC2">• 暖调纸本 + 4 套 OKLCH</text>
+    <text x="52" y="465" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#D5CEC2">• 840×460 固定画布契约</text>
+    <text x="52" y="484" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#D5CEC2">• 禁止硬编码蓝黑 AI 味</text>
+  </g>
+
+  <!-- COLUMN 2: DUAL-TRACK COMPUTE (x: 256..546) -->
+  <g filter="url(#soft-drop)">
+    <!-- Track A1 -->
+    <rect x="256" y="136" width="290" height="128" rx="16" fill="#FAF9F5" stroke="#8FBDB2" stroke-width="1.5" />
+    <rect x="270" y="148" width="112" height="22" rx="11" fill="#2F6F62" />
+    <text x="326" y="163" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="10.5" font-weight="700" fill="#FAF9F5">TRACK A1 · FREE</text>
+    <text x="392" y="163" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="600" fill="#2F6F62">默认零成本第 4 代直连</text>
+    <text x="270" y="191" font-family="ui-monospace, Consolas, monospace" font-size="12.5" font-weight="700" fill="#141413">gemini-4-hydrogen (HIGH / XHIGH)</text>
+    <text x="270" y="213" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">• 单轮内生思维链合成（API 往返减半）</text>
+    <text x="270" y="233" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">• HTTP 503/429 三轮指数退避 (2.5s → 5.5s)</text>
+    <text x="270" y="253" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#2F6F62">• 第 3 轮自动切 MEDIUM 思考队列 + Flash 兜底</text>
+
+    <!-- Track A2 -->
+    <rect x="256" y="278" width="290" height="96" rx="16" fill="#FAF9F5" stroke="#D8CFC1" stroke-width="1.2" />
+    <rect x="270" y="290" width="118" height="22" rx="11" fill="#435A84" />
+    <text x="329" y="305" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="10.5" font-weight="700" fill="#FAF9F5">TRACK A2 · PRO</text>
+    <text x="398" y="305" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="600" fill="#435A84">多模型直连扩展</text>
+    <text x="270" y="332" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#141413">Gemini 4 Carbon/Neon + OpenAI 兼容</text>
+    <text x="270" y="352" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#6C6A64">支持 DeepSeek / Qwen / GPT-4o；Key 仅存浏览器会话</text>
+
+    <!-- Track B -->
+    <rect x="256" y="388" width="290" height="108" rx="16" fill="#F7EFE4" stroke="#DFC4A2" stroke-width="1.4" />
+    <rect x="270" y="400" width="126" height="22" rx="11" fill="#9C6328" />
+    <text x="333" y="415" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="10.5" font-weight="700" fill="#FAF9F5">TRACK B · $0 KEY</text>
+    <text x="406" y="415" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="600" fill="#9C6328">免 API Key 协同桥接</text>
+    <text x="270" y="442" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#141413">旗舰网页版协同 (Carbon / ChatGPT / Claude)</text>
+    <text x="270" y="462" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">① 一键复制内置 2.0 视觉契约的编译协议包</text>
+    <text x="270" y="481" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">② 粘贴旗舰网页输出 JSON → 本地双层校验直出</text>
+  </g>
+
+  <!-- COLUMN 3: DUAL VERIFICATION & SELF-HEALING (x: 576..872) -->
+  <g filter="url(#soft-drop)">
+    <rect x="576" y="136" width="296" height="360" rx="18" fill="#FAF9F5" stroke="#DDB7AA" stroke-width="1.5" />
+
+    <!-- Sub-box 1: Hydration -->
+    <rect x="592" y="152" width="264" height="72" rx="12" fill="#F5F0E8" stroke="#E0D7C9" />
+    <text x="606" y="174" font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700" fill="#141413">0 · HYDRATE &amp; NORMALIZE</text>
+    <text x="606" y="194" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">• §1→p1 锚点归一化 + 字段别名自愈</text>
+    <text x="606" y="213" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">• 自动剥离公式 Math.* 前缀 + 缺失 ID 补齐</text>
+
+    <!-- Sub-box 2: Gate 1 AST -->
+    <rect x="592" y="236" width="264" height="82" rx="12" fill="#F8EEEA" stroke="#E6C2B5" />
+    <text x="606" y="258" font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700" fill="#A4523B">GATE 1 · DETERMINISTIC AST</text>
+    <text x="606" y="278" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">• 零 eval() 安全递归下降 / Python AST 求值</text>
+    <text x="606" y="297" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">• 认识论戳记 (exact / empirical / conceptual)</text>
+    <text x="606" y="313" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#A4523B">• factualOnly 对照表禁用虚构 1–5 星打分</text>
+
+    <!-- Sub-box 3: Gate 2 Probe -->
+    <rect x="592" y="330" width="264" height="74" rx="12" fill="#EAF3F0" stroke="#B7D6CE" />
+    <text x="606" y="352" font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700" fill="#2F6F62">GATE 2 · OFFSCREEN RENDER PROBE</text>
+    <text x="606" y="372" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">• 离屏 &lt;iframe sandbox="allow-scripts"&gt;</text>
+    <text x="606" y="391" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">• 实测 #cp-stage-root 首帧渲染与零报错</text>
+
+    <!-- Sub-box 4: Auto-Fix Loop -->
+    <rect x="592" y="416" width="264" height="66" rx="12" fill="#181715" />
+    <text x="606" y="438" font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700" fill="#F2C88B">AUTO-FIX SELF-HEALING (≤ 2 ROUNDS)</text>
+    <text x="606" y="458" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#EAE4D9">精准报错回传定向修复 → 20 篇评测 100% 通过</text>
+    <text x="606" y="474" font-family="ui-monospace, Consolas, monospace" font-size="10.5" fill="#9E988E">vs 55% Raw LLM Free-Form HTML Baseline</text>
+  </g>
+
+  <!-- COLUMN 4: 4 DELIVERY PATHS (x: 902..1164) -->
+  <g filter="url(#soft-drop)">
+    <rect x="902" y="136" width="262" height="80" rx="14" fill="#FAF9F5" stroke="#B7D6CE" stroke-width="1.3" />
+    <text x="918" y="160" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#2F6F62">① 60fps 动态微沙盒交互</text>
+    <text x="918" y="180" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">840×460 隔离画布 + postMessage 滑块</text>
+    <text x="918" y="198" font-family="ui-monospace, Consolas, monospace" font-size="10.5" fill="#6C6A64">sandbox · step_flow · compare · quiz</text>
+
+    <rect x="902" y="229" width="262" height="80" rx="14" fill="#FAF9F5" stroke="#DFC4A2" stroke-width="1.3" />
+    <text x="918" y="253" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#9C6328">② [§1–§4] 双向原文溯源</text>
+    <text x="918" y="273" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">点击实验舱/步骤锚点即时展开原话对照</text>
+    <text x="918" y="291" font-family="ui-monospace, Consolas, monospace" font-size="10.5" fill="#6C6A64">Bidirectional Source Grounding Drawer</text>
+
+    <rect x="902" y="322" width="262" height="80" rx="14" fill="#FAF9F5" stroke="#BCC9DD" stroke-width="1.3" />
+    <text x="918" y="346" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#435A84">③ 单模块「局部微调」重编</text>
+    <text x="918" y="366" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">自然语言定向精修单个实验舱，不破坏全文</text>
+    <text x="918" y="384" font-family="ui-monospace, Consolas, monospace" font-size="10.5" fill="#6C6A64">Chamber-Level Local Recompilation</text>
+
+    <rect x="902" y="415" width="262" height="80" rx="14" fill="#FAF9F5" stroke="#E2B9AC" stroke-width="1.3" />
+    <text x="918" y="439" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#A4523B">④ 一键离线单文件 HTML 导出</text>
+    <text x="918" y="459" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11.5" fill="#3D3D3A">完整保留暖调主题与交互沙盒，发给任何人即开</text>
+    <text x="918" y="477" font-family="ui-monospace, Consolas, monospace" font-size="10.5" fill="#6C6A64">Zero-Dependency Standalone .html</text>
+  </g>
+
+  <!-- Connectors -->
+  <!-- Col 1 -> Col 2 -->
+  <path d="M 226 200 L 254 200" stroke="#2F6F62" stroke-width="2" fill="none" marker-end="url(#arrow-sage)" />
+  <path d="M 226 248 C 242 248 240 326 254 326" stroke="#435A84" stroke-width="1.6" fill="none" marker-end="url(#arrow-indigo)" />
+  <path d="M 226 284 C 244 284 238 440 254 440" stroke="#9C6328" stroke-width="1.6" fill="none" marker-end="url(#arrow-ochre)" />
+
+  <!-- Col 2 -> Col 3 -->
+  <path d="M 546 200 L 574 200" stroke="#2F6F62" stroke-width="2" fill="none" marker-end="url(#arrow-sage)" />
+  <path d="M 546 326 L 574 326" stroke="#435A84" stroke-width="1.6" fill="none" marker-end="url(#arrow-indigo)" />
+  <path d="M 546 442 C 562 442 560 366 574 366" stroke="#9C6328" stroke-width="1.6" fill="none" marker-end="url(#arrow-ochre)" />
+
+  <!-- Col 3 -> Col 4 -->
+  <path d="M 872 184 L 900 176" stroke="#2F6F62" stroke-width="1.8" fill="none" marker-end="url(#arrow-sage)" />
+  <path d="M 872 272 L 900 269" stroke="#9C6328" stroke-width="1.8" fill="none" marker-end="url(#arrow-ochre)" />
+  <path d="M 872 362 L 900 362" stroke="#435A84" stroke-width="1.8" fill="none" marker-end="url(#arrow-indigo)" />
+  <path d="M 872 450 L 900 455" stroke="#A4523B" stroke-width="1.8" fill="none" marker-end="url(#arrow-terra)" />
+</svg>
